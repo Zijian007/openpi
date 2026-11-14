@@ -1,13 +1,19 @@
 """G2 protocol boundary; model-facing OpenPI observations remain unchanged."""
 
+from collections.abc import Mapping
 import logging
 import time
+from typing import Any
 
 from g2_policy_protocol import protocol
-from g2_policy_protocol.data.policy import policy_capabilities
-from g2_policy_protocol.images import decode_image_history, decode_images
-from g2_policy_protocol.images import encode_jpeg
-from g2_policy_protocol.server import PolicyServer
+from g2_policy_protocol.capabilities import policy_capabilities
+from g2_policy_protocol.runtime.images import decode_images
+from g2_policy_protocol.runtime.images import encode_jpeg
+from g2_policy_protocol.runtime.server import PolicyServer
+from g2_policy_protocol.types import InferenceResult
+from g2_policy_protocol.types import Metadata
+from g2_policy_protocol.types import MetadataOptions
+from g2_policy_protocol.types import Observation
 import numpy as np
 
 from openpi.adapters.g2.contract import CAMERA_OBSERVATION_KEYS
@@ -15,7 +21,7 @@ from openpi.adapters.g2.contract import CAMERA_OBSERVATION_KEYS
 logger = logging.getLogger(__name__)
 
 
-def _warmup_jpeg_transport(metadata) -> None:
+def _warmup_jpeg_transport(metadata: Metadata) -> None:
     """Pay JPEG codec initialization before the robot's first observation arrives."""
     if metadata["image_encoding"] != "jpeg" or not metadata["required_cameras"]:
         return
@@ -34,38 +40,52 @@ def _warmup_jpeg_transport(metadata) -> None:
     logger.info("JPEG transport warmup complete total_ms=%.3f", (time.monotonic() - start) * 1000)
 
 
-def connection_metadata(policy_metadata, image_encoding="jpeg"):
-    """Translate checkpoint semantics and deployment transport into shared wire capabilities."""
-    native = dict(policy_metadata or {})
-    arm = native.get("arm", "both")
-    required = native.get("required_cameras")
-    required = list(protocol.cameras_for_arm(arm) if required is None else required)
-    settings = native.get("policy_contract")
-    result = {
-        "policy_hz": native.get("policy_hz", 30.0),
-        "action_horizon": native.get("action_horizon", 50),
+def connection_metadata(
+    policy_metadata: Mapping[str, Any] | None,
+    image_encoding: str = "jpeg",
+) -> MetadataOptions:
+    """Derive G2 wire capabilities from the checkpoint contract and transport settings."""
+    checkpoint_metadata = dict(policy_metadata or {})
+    policy_contract = checkpoint_metadata.get("policy_contract")
+    if not isinstance(policy_contract, Mapping) or not policy_contract:
+        raise ValueError("G2 serving requires the checkpoint policy_contract; restore the checkpoint assets")
+    arm = checkpoint_metadata.get("arm", "both")
+    camera_names = checkpoint_metadata.get("required_cameras")
+    if camera_names is None:
+        camera_names = protocol.cameras_for_arm(arm)
+    camera_names = list(camera_names)
+    try:
+        capabilities = policy_capabilities(
+            policy_contract,
+            camera_names,
+            prompt=bool(checkpoint_metadata.get("requires_prompt", True)),
+            reset=bool(checkpoint_metadata.get("reset_supported", False)),
+        )
+        action_horizon = policy_contract["timing"]["action_horizon"]
+    except (KeyError, TypeError) as error:
+        raise ValueError(f"Incomplete checkpoint policy_contract: {error}") from error
+    declared_horizon = checkpoint_metadata.get("action_horizon", action_horizon)
+    if declared_horizon != action_horizon:
+        raise ValueError(
+            f"Checkpoint action_horizon={declared_horizon} disagrees with policy_contract timing.action_horizon={action_horizon}"
+        )
+    return {
+        **capabilities,
+        "action_horizon": action_horizon,
         "arm": arm,
         "image_encoding": image_encoding,
-        "required_cameras": required,
+        "required_cameras": camera_names,
         "image_resize": "letterbox",
-        "image_sizes": {key: [224, 224] for key in required},
-        "rtc_supported": bool(native.get("rtc_supported", False)),
-        "requires_joint_state": bool(native.get("requires_joint_state", False)),
-        "extensions": {"backend": "openpi"},
+        "image_sizes": {camera: [224, 224] for camera in camera_names},
+        "rtc_supported": bool(checkpoint_metadata.get("rtc_supported", False)),
+        "extensions": {"backend": "openpi", "response_mode": "full_chunk"},
     }
-    if settings:
-        result.update(policy_capabilities(
-            settings, required, prompt=bool(native.get("requires_prompt", True)),
-            reset=bool(native.get("reset_supported", False)),
-        ))
-        result["extensions"]["response_mode"] = "full_chunk"
-    return result
 
 
 class OpenPIBackend:
     """Convert canonical G2 observations to OpenPI keys; no wire dialect here."""
 
-    def __init__(self, policy, metadata):
+    def __init__(self, policy: Any, metadata: Metadata) -> None:
         self.policy, self.metadata = policy, metadata
         self._observation_spec = metadata["observation_spec"]
 
@@ -76,7 +96,7 @@ class OpenPIBackend:
     def reset(self):
         self.policy.reset()
 
-    def infer(self, request):
+    def infer(self, request: Observation) -> InferenceResult:
         spec = self._observation_spec
         obs = {"prompt": request["prompt"]}
         if spec["joint"]:
@@ -88,30 +108,28 @@ class OpenPIBackend:
         if "observation_time_ns" in request:
             obs["observation/time_ns"] = request["observation_time_ns"]
         for name, value in request["context"].items():
-            if name != "image_history":
-                obs[f"observation/{name}"] = value
+            obs[f"observation/{name}"] = value
         if request["rtc_enabled"]:
             obs.update(rtc_enabled=True, inference_delay=request["inference_delay"])
             if request["prev_chunk_left_over"] is not None:
                 obs["prev_chunk_left_over"] = request["prev_chunk_left_over"]
-        # Histories include the current frame, so the separate current images are unused.
-        decode_start = time.monotonic()
-        history = request["context"].get("image_history")
-        images = (decode_images(request["images"], self.metadata) if history is None
-                  else decode_image_history(history, self.metadata))
-        decode_ms = (time.monotonic() - decode_start) * 1000
-        obs.update({CAMERA_OBSERVATION_KEYS[camera]: image for camera, image in images.items()})
-        infer_start = time.monotonic()
+        # The shared runtime already selected current/history frames and decoded RGB.
+        obs.update({CAMERA_OBSERVATION_KEYS[camera]: image for camera, image in request["images"].items()})
         result = dict(self.policy.infer(obs))
-        infer_ms = (time.monotonic() - infer_start) * 1000
         # G2Policy already restored the full wire layout; PolicyServer validates it.
         result["actions"] = np.asarray(result["actions"], np.float32)
-        result["server_timing"] = {"decode_ms": decode_ms, "infer_ms": infer_ms}
         return result
 
 
 class G2PolicyServer(PolicyServer):
-    def __init__(self, policy, host="0.0.0.0", port=None, metadata=None, image_encoding="jpeg"):
+    def __init__(
+        self,
+        policy: Any,
+        host: str = "0.0.0.0",
+        port: int | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        image_encoding: str = "jpeg",
+    ) -> None:
         native = dict(metadata or {})
         native["reset_supported"] = callable(getattr(policy, "reset", None))
         shared = protocol.build_metadata(**connection_metadata(native, image_encoding))

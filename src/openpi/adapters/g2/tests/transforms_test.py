@@ -1,14 +1,12 @@
 import copy
 import pickle
 
-from g2_policy_protocol.data.encoding import ActionCodec
-from g2_policy_protocol.data.policy import resolve_policy
 import numpy as np
 import pytest
-
+from g2_policy_protocol.contracts.policy import resolve_policy
+from g2_policy_protocol.processing.encoding import ActionCodec
 from openpi.adapters.g2.config import POLICY_DEFAULTS
-from openpi.adapters.g2.transforms import G2Inputs
-from openpi.adapters.g2.transforms import prepare_inputs
+from openpi.adapters.g2.transforms import G2Inputs, prepare_inputs
 
 
 @pytest.mark.parametrize(("arm", "start"), [("left", 0), ("right", 10), ("both", 0)])
@@ -74,14 +72,22 @@ def test_wrist_only_camera_config_masks_head_without_reading_it():
 
 @pytest.mark.parametrize("with_actions", [False, True])
 def test_combined_history_uses_canonical_observations_and_survives_worker_serialization(with_actions):
-    policy = resolve_policy({
-        "state": {"joint": {"enabled": True}},
-        "action": {"pose": {"enabled": False}, "joint": {
-            "enabled": True, "delta": True, "method": "component",
-            "reference": {"source": "state", "scope": "chunk"},
-        }},
-        "timing": {"history_steps": 2},
-    }, horizon=3)
+    policy = resolve_policy(
+        {
+            "state": {"joint": {"enabled": True}},
+            "action": {
+                "pose": {"enabled": False},
+                "joint": {
+                    "enabled": True,
+                    "delta": True,
+                    "method": "component",
+                    "reference": {"source": "state", "scope": "chunk"},
+                },
+            },
+            "timing": {"history_steps": 2},
+        },
+        horizon=3,
+    )
     pose = np.tile([0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4], 2).astype(np.float32)
     pose_history = np.stack([pose, pose])
     joint_history = np.arange(32, dtype=np.float32).reshape(2, 16)
@@ -90,9 +96,12 @@ def test_combined_history_uses_canonical_observations_and_survives_worker_serial
         "observation/pose_history": pose_history,
         "observation/joint": joint_history[-1],
         "observation/joint_history": joint_history,
-        "observation/wrist_image_right": np.stack([
-            np.full((3, 8, 12), 0.2, np.float32), np.full((3, 8, 12), 0.8, np.float32),
-        ]),
+        "observation/wrist_image_right": np.stack(
+            [
+                np.full((3, 8, 12), 0.2, np.float32),
+                np.full((3, 8, 12), 0.8, np.float32),
+            ]
+        ),
         "prompt": b"demo",
     }
     if with_actions:

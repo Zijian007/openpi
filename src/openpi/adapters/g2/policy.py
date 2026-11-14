@@ -4,7 +4,7 @@ import copy
 import dataclasses
 from pathlib import Path
 
-from g2_policy_protocol.data.encoding import ActionCodec
+from g2_policy_protocol.processing.encoding import ActionCodec
 from openpi_client import base_policy
 
 from openpi.adapters.g2 import config as g2_config
@@ -75,10 +75,15 @@ def create_trained_policy(checkpoint_dir, **kwargs) -> G2Policy:
         "requires_prompt": True,
     }
     configured = dataclasses.replace(
-        train_config, policy_metadata=metadata,
-        data=dataclasses.replace(train_config.data, assets=dataclasses.replace(
-            train_config.data.assets, assets_dir=str(checkpoint_dir / "assets"),
-        )),
+        train_config,
+        policy_metadata=metadata,
+        data=dataclasses.replace(
+            train_config.data,
+            assets=dataclasses.replace(
+                train_config.data.assets,
+                assets_dir=str(checkpoint_dir / "assets"),
+            ),
+        ),
     )
     return G2Policy(native_policy_config.create_trained_policy(configured, checkpoint_dir, **kwargs), settings)
 

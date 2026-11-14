@@ -2,17 +2,16 @@ import asyncio
 from unittest.mock import patch
 
 import cv2
-from g2_policy_protocol import codec
-from g2_policy_protocol import protocol
 import numpy as np
 import pytest
 import websockets.asyncio.server
-from websockets.sync.client import connect
-
+from g2_policy_protocol import protocol
+from g2_policy_protocol.contracts.policy import resolve_policy
+from g2_policy_protocol.runtime import codec
+from g2_policy_protocol.runtime.images import decode_images
 from openpi.adapters.g2 import server as server_adapter
-from openpi.adapters.g2.server import G2PolicyServer
-from openpi.adapters.g2.server import _warmup_jpeg_transport
-from g2_policy_protocol.images import decode_images
+from openpi.adapters.g2.server import G2PolicyServer, _warmup_jpeg_transport
+from websockets.sync.client import connect
 
 
 def test_jpeg_warmup_decodes_required_cameras_twice_without_policy():
@@ -57,17 +56,17 @@ def test_transport_warmup_finishes_before_binding_port():
 
     with (
         patch("openpi.adapters.g2.server._warmup_jpeg_transport", side_effect=lambda _: events.append("warmup")),
-        patch("g2_policy_protocol.server.serve", side_effect=bind),
+        patch("g2_policy_protocol.runtime.server.serve", side_effect=bind),
     ):
-        asyncio.run(G2PolicyServer(None).run())
+        asyncio.run(G2PolicyServer(None, metadata={"policy_contract": resolve_policy({}, horizon=2)}).run())
     assert events == ["warmup", "bind", "listen", "serve"]
 
 
 def test_deployment_selects_image_encoding():
-    metadata = {"robot": "g2", "image_encoding": "stale"}
+    metadata = {"policy_contract": resolve_policy({}, horizon=2), "image_encoding": "stale"}
     assert server_adapter.connection_metadata(metadata)["image_encoding"] == "jpeg"
     assert metadata["image_encoding"] == "stale"
-    assert server_adapter.connection_metadata(None, "raw")["image_encoding"] == "raw"
+    assert server_adapter.connection_metadata(metadata, "raw")["image_encoding"] == "raw"
 
 
 @pytest.mark.parametrize("encoding", ["msgpack", "json"])
@@ -90,7 +89,9 @@ def test_real_server_decodes_negotiated_images(encoding, image_encoding):
             seen.append(obs)
             return {"actions": np.zeros((2, 20), dtype=np.float32)}
 
-    server = G2PolicyServer(Policy(), image_encoding=image_encoding)
+    server = G2PolicyServer(
+        Policy(), image_encoding=image_encoding, metadata={"policy_contract": resolve_policy({}, horizon=2)}
+    )
 
     def client(port):
         with connect(f"ws://127.0.0.1:{port}/?encoding={encoding}", compression=None, open_timeout=3) as ws:
@@ -129,21 +130,27 @@ def test_real_server_decodes_negotiated_images(encoding, image_encoding):
 
 @pytest.mark.parametrize("encoding", ["msgpack", "json"])
 def test_arm_base_server_uses_each_requests_frame_for_state_and_action(encoding):
-    from g2_policy_protocol.data.geometry import matrix_to_pose
-    from g2_policy_protocol.data.policy import resolve_policy
-    from scipy.spatial.transform import Rotation
-
+    from g2_policy_protocol.contracts.policy import resolve_policy
+    from g2_policy_protocol.processing.geometry import matrix_to_pose
     from openpi.adapters.g2.policy import G2Policy
     from openpi.adapters.g2.transforms import G2Inputs
+    from scipy.spatial.transform import Rotation
 
-    settings = resolve_policy({
-        "state": {"pose": {"coordinates": {"parent_frame": "arm_base_link"}}},
-        "action": {"pose": {
-            "coordinates": {"parent_frame": "arm_base_link"},
-            "delta": True, "method": "component", "reference": {"source": "state", "scope": "chunk"},
-        }},
-        "timing": {"history_steps": 2},
-    }, horizon=3)
+    settings = resolve_policy(
+        {
+            "state": {"pose": {"coordinates": {"parent_frame": "arm_base_link"}}},
+            "action": {
+                "pose": {
+                    "coordinates": {"parent_frame": "arm_base_link"},
+                    "delta": True,
+                    "method": "component",
+                    "reference": {"source": "state", "scope": "chunk"},
+                }
+            },
+            "timing": {"history_steps": 2},
+        },
+        horizon=3,
+    )
     local = np.eye(4)
     local[:3, 3] = [0.4, -0.2, 0.1]
     inputs = G2Inputs(policy=settings, arm="right", cameras=())
@@ -159,9 +166,15 @@ def test_arm_base_server_uses_each_requests_frame_for_state_and_action(encoding)
             actions[:, -1] = 0.7
             return {"actions": actions}
 
-    server = G2PolicyServer(G2Policy(NativePolicy(), settings), metadata={
-        "arm": "right", "policy_contract": settings, "required_cameras": [], "action_horizon": 3,
-    })
+    server = G2PolicyServer(
+        G2Policy(NativePolicy(), settings),
+        metadata={
+            "arm": "right",
+            "policy_contract": settings,
+            "required_cameras": [],
+            "action_horizon": 3,
+        },
+    )
 
     def client(port):
         with connect(f"ws://127.0.0.1:{port}/?encoding={encoding}", compression=None, open_timeout=3) as connection:
@@ -173,7 +186,11 @@ def test_arm_base_server_uses_each_requests_frame_for_state_and_action(encoding)
                 base[:3, 3] = [0.3 * request_id, 0, 0.8]
                 pose = np.tile(matrix_to_pose(base @ local, 0.5), 2)
                 request = protocol.build_request(
-                    request_id=request_id, prompt="tea", state=pose, images={}, metadata=metadata,
+                    request_id=request_id,
+                    prompt="tea",
+                    state=pose,
+                    images={},
+                    metadata=metadata,
                     observation_time_ns=1_000_000_000 + request_id * 100_000_000,
                     context={"base_to_parent": np.linalg.inv(base), "pose_history": np.tile(pose, (2, 1))},
                 )
@@ -186,7 +203,7 @@ def test_arm_base_server_uses_each_requests_frame_for_state_and_action(encoding)
                 np.testing.assert_allclose(actions, expected, atol=1e-6)
 
     async def run():
-        async with websockets.asyncio.server.serve(server._handler, "127.0.0.1", 0, compression=None) as listener:
+        async with websockets.asyncio.server.serve(server._handler, "127.0.0.1", 0, compression=None) as listener:  # noqa: SLF001
             await asyncio.wait_for(asyncio.to_thread(client, listener.sockets[0].getsockname()[1]), 10)
 
     asyncio.run(run())
@@ -197,13 +214,13 @@ def test_real_advanced_server_transports_history_and_typed_joint_actions(encodin
     import copy
 
     from openpi.adapters.g2.config import POLICY_DEFAULTS
-    from openpi.adapters.g2.tests.geometry_test import set_joint_action
-    from openpi.adapters.g2.tests.geometry_test import set_state_space
+    from openpi.adapters.g2.tests.geometry_test import set_joint_action, set_state_space
 
     settings = copy.deepcopy(POLICY_DEFAULTS)
     set_state_space(settings, "both")
     settings["timing"]["history_steps"] = 2
     set_joint_action(settings, "position")
+    settings["timing"]["action_horizon"] = 3
     seen = []
 
     class Policy:
@@ -217,7 +234,12 @@ def test_real_advanced_server_transports_history_and_typed_joint_actions(encodin
     server = G2PolicyServer(
         Policy(),
         image_encoding="raw",
-        metadata={"requires_joint_state": True, "required_cameras": ["head_color"], "policy_contract": settings, "action_horizon": 3},
+        metadata={
+            "requires_joint_state": True,
+            "required_cameras": ["head_color"],
+            "policy_contract": settings,
+            "action_horizon": 3,
+        },
     )
 
     def client(port):

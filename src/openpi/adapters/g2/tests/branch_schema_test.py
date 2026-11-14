@@ -3,15 +3,13 @@
 import copy
 from types import SimpleNamespace
 
-from g2_policy_protocol.data.encoding import ActionCodec
-from g2_policy_protocol.data.geometry import matrix_to_pose
 import numpy as np
 import pytest
 import yaml
-
+from g2_policy_protocol.processing.encoding import ActionCodec
+from g2_policy_protocol.processing.geometry import matrix_to_pose
 from openpi.adapters.g2 import config
-from openpi.adapters.g2.data import RepackG2
-from openpi.adapters.g2.data import TemporalDataset
+from openpi.adapters.g2.data import RepackG2, TemporalDataset
 from openpi.adapters.g2.policy import create_trained_policy
 from openpi.adapters.g2.server import connection_metadata
 from openpi.adapters.g2.transforms import G2Inputs
@@ -102,13 +100,17 @@ def test_combined_state_encodes_each_branch_independently(tmp_path, arm, pose_re
                 "pose": {
                     "delta": pose_relative,
                     "method": "se3" if pose_relative else None,
-                    "reference": {"source": "state", "scope": "chunk"} if pose_relative else {"source": None, "scope": None},
+                    "reference": {"source": "state", "scope": "chunk"}
+                    if pose_relative
+                    else {"source": None, "scope": None},
                 },
                 "joint": {
                     "enabled": True,
                     "delta": joint_relative,
                     "method": "component" if joint_relative else None,
-                    "reference": {"source": joint_source, "scope": "chunk"} if joint_relative else {"source": None, "scope": None},
+                    "reference": {"source": joint_source, "scope": "chunk"}
+                    if joint_relative
+                    else {"source": None, "scope": None},
                 },
             },
             "timing": {"history_steps": 2},
@@ -263,7 +265,9 @@ def test_disabled_options_survive_preview_snapshot_and_activation(tmp_path):
     configured = resolve(
         tmp_path,
         {
-            "state": {"joint": {"delta": True, "method": "component", "reference": {"source": "action", "scope": "chunk"}}},
+            "state": {
+                "joint": {"delta": True, "method": "component", "reference": {"source": "action", "scope": "chunk"}}
+            },
             "action": {
                 "joint": {
                     "delta": True,

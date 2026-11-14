@@ -34,7 +34,10 @@ SOURCE_FIELDS = {
     "logging": {"log_interval": None, "wandb": {"mode", "project"}},
     "policy": None,
     # Computed by the mixture planner; persisted for self-contained snapshots.
-    "resolved": {"mixture": {"asset_id", "fingerprint", "proportions", "plan", "lengths"}},
+    "resolved": {
+        "mixture": {"asset_id", "fingerprint", "proportions", "plan", "lengths"},
+        "input_layout": None,
+    },
 }
 
 # Public path -> native path. Native TrainConfig/resume semantics stay unchanged.
@@ -56,6 +59,7 @@ V8_PATHS = {
     ("logging", "log_interval"): ("training", "log_interval"),
     ("logging", "wandb"): ("wandb",),
     ("resolved", "mixture"): ("mixture",),
+    ("resolved", "input_layout"): ("model", "input_layout"),
 }
 _MISSING = object()
 
@@ -133,6 +137,10 @@ def openpi_snapshot(settings):
         if value is not _MISSING:
             _put(result, public, value)
     result.setdefault("model", {})["type"] = "pi05"
+    # Keep the resolved adapter choice in checkpoint metadata without exposing
+    # it as a user-facing model option.
+    if "input_layout" in settings.get("model", {}):
+        result.setdefault("resolved", {})["input_layout"] = settings["model"]["input_layout"]
     order = (
         "experiment",
         "runtime",

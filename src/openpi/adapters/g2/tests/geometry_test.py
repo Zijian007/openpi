@@ -1,14 +1,12 @@
 import copy
 
-from g2_policy_protocol.data.encoding import ActionCodec
-from g2_policy_protocol.data.geometry import matrix_to_pose
-from g2_policy_protocol.data.geometry import pose_to_matrix
-from g2_policy_protocol.validation import validate_rigid_transform
 import numpy as np
 import pytest
-from scipy.spatial.transform import Rotation
-
+from g2_policy_protocol.contracts.policy import validate_rigid_transform
+from g2_policy_protocol.processing.encoding import ActionCodec
+from g2_policy_protocol.processing.geometry import matrix_to_pose, pose_to_matrix
 from openpi.adapters.g2.config import POLICY_DEFAULTS
+from scipy.spatial.transform import Rotation
 
 
 def set_encoding(spec, representation="absolute", *, scope=None, source="state"):
@@ -54,9 +52,7 @@ def poses(seed, count=None):
 
 
 @pytest.mark.parametrize("rotation", ["rot6d", "quaternion", "axis_angle"])
-@pytest.mark.parametrize(
-    "representation", ["absolute", "component_delta", "se3_body_delta"]
-)
+@pytest.mark.parametrize("representation", ["absolute", "component_delta", "se3_body_delta"])
 @pytest.mark.parametrize("scope", ["chunk", "step"])
 @pytest.mark.parametrize("arm", ["both", "left", "right"])
 def test_noncommuting_pose_codec_round_trip(rotation, representation, scope, arm):
@@ -108,7 +104,7 @@ def test_invalid_calibration_is_rejected(bad):
         validate_rigid_transform(bad, "calibration")
 
 
-@pytest.mark.parametrize("source,key", [("state", "pose"), ("action", "command_pose")])
+@pytest.mark.parametrize(("source", "key"), [("state", "pose"), ("action", "command_pose")])
 def test_reference_is_explicit_and_required(source, key):
     policy = copy.deepcopy(POLICY_DEFAULTS)
     policy["action"]["pose"]["reference"]["source"] = source

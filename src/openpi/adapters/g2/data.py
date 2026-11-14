@@ -6,24 +6,25 @@ import logging
 import pathlib
 from pathlib import Path
 
-from g2_policy_protocol.data.dataset import TemporalDataset
-from g2_policy_protocol.data.dataset import action_label_column
-from g2_policy_protocol.data.dataset import references_from_sample
-from g2_policy_protocol.data.dataset import validate_dataset_contract
-from g2_policy_protocol.data.encoding import action_dimensions
-from g2_policy_protocol.data.sources import MixtureIndex
 import numpy as np
+from g2_policy_protocol.contracts.dataset import (
+    action_label_column,
+    validate_dataset_contract,
+)
+from g2_policy_protocol.processing.encoding import (
+    action_dimensions,
+    references_from_sample,
+)
+from g2_policy_protocol.processing.mixture import MixtureIndex
+from g2_policy_protocol.processing.temporal_dataset import TemporalDataset
 from typing_extensions import override
 
 from openpi import transforms as native_transforms
 from openpi.adapters.g2 import transforms as g2
-from openpi.adapters.g2.config import POLICY_DEFAULTS
-from openpi.adapters.g2.config import cameras_for_arm
+from openpi.adapters.g2.config import POLICY_DEFAULTS, cameras_for_arm
 from openpi.adapters.g2.contract import CAMERA_OBSERVATION_KEYS
 from openpi.models import model as _model
-from openpi.training.config import DataConfig
-from openpi.training.config import DataConfigFactory
-from openpi.training.config import ModelTransformFactory
+from openpi.training.config import DataConfig, DataConfigFactory, ModelTransformFactory
 
 __all__ = ["DatasetFactory", "LeRobotG2DataConfig", "RepackG2", "TemporalDataset", "action_label_column"]
 
@@ -41,6 +42,8 @@ class RepackG2(native_transforms.DataTransformFn):
             "actions": data.get("g2.actions", data.get(action_label_column(self.policy))),
         }
         result.update(references_from_sample(data))
+        if data.get("g2.normalization", False):
+            result["g2.normalization"] = True
         for camera in self.cameras:
             result[CAMERA_OBSERVATION_KEYS[camera]] = data[f"observation.images.{camera}"]
         if "prompt" in data:
@@ -61,36 +64,60 @@ class DatasetFactory:
     mixture: dict | None = None
     seed: int = 0
 
+    @staticmethod
+    def normalization_statistics():
+        from g2_policy_protocol.processing.statistics import RunningStatistics
+
+        return RunningStatistics()
+
     def __call__(self, data_config, horizon, model_config):
         from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
 
         if self.sources is None:
-            dataset = (LeRobotDataset(data_config.repo_id) if self.root is None
-                       else LeRobotDataset(data_config.repo_id, root=Path(self.root)))
+            dataset = (
+                LeRobotDataset(data_config.repo_id)
+                if self.root is None
+                else LeRobotDataset(data_config.repo_id, root=Path(self.root))
+            )
             return G2Dataset([TemporalDataset(dataset, self.policy, self.cameras, horizon)], self.cameras)
         parts, lengths = [], []
         for source in self.sources:
             try:
                 dataset = LeRobotDataset(source["repo_id"], root=Path(source["path"]))
-                validate_dataset_contract(dataset.meta.features, dataset.meta.info, self.policy,
-                                          tuple(f"observation.images.{camera}" for camera in self.cameras))
+                validate_dataset_contract(
+                    dataset.meta.features,
+                    dataset.meta.info,
+                    self.policy,
+                    tuple(f"observation.images.{camera}" for camera in self.cameras),
+                )
                 parts.append(TemporalDataset(dataset, self.policy, self.cameras, horizon))
-                lengths.append(temporal_lengths(dataset.episode_data_index, dataset.meta.fps,
-                                                self.policy["timing"]["sample_hz"]))
+                lengths.append(
+                    temporal_lengths(dataset.episode_data_index, dataset.meta.fps, self.policy["timing"]["sample_hz"])
+                )
             except (ValueError, KeyError) as error:
                 raise ValueError(f"Source {source['name']}: {error}") from error
         if self.mixture is not None and lengths != self.mixture["lengths"]:
             raise ValueError("Dataset episode lengths changed after resolving the mixture")
-        index = MixtureIndex(lengths, [source["weight"] for source in self.sources], self.seed,
-                             plan=None if self.mixture is None else self.mixture["plan"])
-        logging.info("G2 mixture: %s", ", ".join(
-            f"{source['name']}={ratio:.2%}" for source, ratio in zip(self.sources, index.proportions, strict=True)))
+        index = MixtureIndex(
+            lengths,
+            [source["weight"] for source in self.sources],
+            self.seed,
+            plan=None if self.mixture is None else self.mixture["plan"],
+        )
+        logging.info(
+            "G2 mixture: %s",
+            ", ".join(
+                f"{source['name']}={ratio:.2%}" for source, ratio in zip(self.sources, index.proportions, strict=True)
+            ),
+        )
         return G2Dataset(parts, self.cameras, index)
 
 
 def temporal_lengths(bounds, fps, sample_hz):
-    return [int(np.floor((int(stop) - int(start) - 1) * sample_hz / fps + 1e-7)) + 1
-            for start, stop in zip(bounds["from"], bounds["to"], strict=True)]
+    return [
+        int(np.floor((int(stop) - int(start) - 1) * sample_hz / fps + 1e-7)) + 1
+        for start, stop in zip(bounds["from"], bounds["to"], strict=True)
+    ]
 
 
 class G2Dataset:
@@ -115,13 +142,16 @@ class G2Dataset:
 
 class G2NormalizationDataset:
     def __init__(self, dataset):
-        self.dataset = dataset
+        self.dataset = G2Dataset(
+            [part.normalization_dataset() for part in dataset.parts], dataset.cameras, dataset.index
+        )
 
     def __len__(self):
         return len(self.dataset)
 
     def __getitem__(self, index):
         sample = self.dataset.sample(index, images=False)
+        sample["g2.normalization"] = True
         # G2Inputs expects camera keys. Tiny placeholders are discarded before collate.
         for camera in self.dataset.cameras:
             sample[f"observation.images.{camera}"] = np.zeros((3, 1, 1), np.uint8)
@@ -137,6 +167,7 @@ class LeRobotG2DataConfig(DataConfigFactory):
     data_root: str | None = None
     mixture: dict | None = None
     seed: int = 0
+    input_layout: str = "legacy"
 
     @override
     def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
@@ -148,7 +179,7 @@ class LeRobotG2DataConfig(DataConfigFactory):
             dataset_factory=DatasetFactory(policy, selected, self.sources, self.data_root, self.mixture, self.seed),
             repack_transforms=native_transforms.Group(inputs=[RepackG2(policy, selected)]),
             data_transforms=native_transforms.Group(
-                inputs=[g2.G2Inputs(policy=policy, arm=self.arm, cameras=selected)],
+                inputs=[g2.G2Inputs(policy=policy, arm=self.arm, cameras=selected, input_layout=self.input_layout)],
                 outputs=[g2.G2Outputs(action_dim=dim)],
             ),
             model_transforms=ModelTransformFactory()(model_config),

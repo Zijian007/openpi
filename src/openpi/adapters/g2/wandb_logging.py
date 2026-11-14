@@ -137,7 +137,7 @@ def backfill_history(checkpoint_dir: Path | None = None) -> int:
         current,
     )
     for step, metrics in pending:
-        _original_log(metrics, step=step)
+        run.log(metrics, step=step)
     return len(pending)
 
 
@@ -160,6 +160,7 @@ def reconnect(*, backfill: bool = True) -> None:
         return
     try:
         _original_init(id=run_id, resume="allow", **_wandb_kwargs())
+        wandb.log = _patched_log
         _write_run_id()
         if backfill:
             backfill_history(_checkpoint_dir)
@@ -180,6 +181,9 @@ def _patched_init(*args, **kwargs):
         kwargs.pop("id", None)
         kwargs.pop("resume", None)
         run = _original_init(*args, **kwargs)
+    # W&B replaces its module-level log on every init. Keep our step handling
+    # installed, and dispatch through the current Run instead of a cached log.
+    wandb.log = _patched_log
     _write_run_id()
     _LOGGER.info("W&B local dir: %s/wandb  (id=%s)", kwargs.get("dir"), getattr(wandb.run, "id", None))
     backfill_history(_checkpoint_dir)
@@ -188,16 +192,21 @@ def _patched_init(*args, **kwargs):
 
 def _patched_log(data: Any = None, step: int | None = None, **kwargs):
     run = wandb.run
-    if run is not None and step == 0:
+    if run is None:
+        raise wandb.Error("You must call wandb.init() before wandb.log()")
+    if step == 0:
         current = int(getattr(run, "step", 0) or 0)
         if current > 0:
             step = current
     try:
-        return _original_log(data, step=step, **kwargs)
+        return run.log(data, step=step, **kwargs)
     except Exception as e:
         _LOGGER.warning("wandb.log failed at step %s (%s); reconnecting", step, e)
         reconnect()
-        return _original_log(data, step=step, **kwargs)
+        run = wandb.run
+        if run is None:
+            raise
+        return run.log(data, step=step, **kwargs)
 
 
 def _patched_save_state(*args, **kwargs):
@@ -233,9 +242,10 @@ def uninstall() -> None:
     """Restore native wandb/checkpoint functions. Tests only."""
     global _checkpoint_dir, _project, _name, _installed
     wandb.init = _original_init
-    wandb.log = _original_log
+    wandb.log = wandb.run.log if wandb.run is not None else _original_log
     _checkpoints.save_state = _original_save_state
     _checkpoint_dir = None
     _project = None
     _name = None
     _installed = False
+    atexit.unregister(_finalize)

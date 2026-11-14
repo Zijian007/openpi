@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import dataclasses
 
-from g2_policy_protocol.data.contract import G2
-from g2_policy_protocol.data.encoding import ActionCodec
-from g2_policy_protocol.data.encoding import encode_state
 import numpy as np
+from g2_policy_protocol.contracts.dataset import G2
+from g2_policy_protocol.processing.encoding import ActionCodec, encode_state
 
 from openpi import transforms
 from openpi.adapters.g2.config import cameras_for_arm
 from openpi.adapters.g2.contract import CAMERA_OBSERVATION_KEYS
+from openpi.adapters.g2.pi05_inputs import FLAT_HISTORY, image_contact_sheet
 from openpi.shared import image_tools
 
 __all__ = ["G2_ACTION_DIM", "G2Inputs", "G2Outputs", "arm_slice", "make_g2_example", "prepare_inputs"]
@@ -44,7 +44,7 @@ def _parse_image(image) -> np.ndarray:
     return image
 
 
-def _prepare_images(data, arm, cameras, *, history=False):
+def _prepare_images(data, arm, cameras, *, history=False, input_layout="legacy"):
     selected = cameras_for_arm(arm, cameras)
     images, masks = {}, {}
     for camera, key in _MODEL_IMAGE_KEYS.items():
@@ -54,7 +54,10 @@ def _prepare_images(data, arm, cameras, *, history=False):
             images[key] = _BLANK_RGB.copy()
             continue
         image = np.asarray(data[CAMERA_OBSERVATION_KEYS[camera]])
-        if history and image.ndim == 4:
+        if input_layout == FLAT_HISTORY:
+            frames = image if image.ndim == 4 else image[None]
+            images[key] = image_contact_sheet(np.stack([_parse_image(frame) for frame in frames]))
+        elif history and image.ndim == 4:
             # Oldest-to-newest horizontal contact sheet; native image encoder is unchanged.
             images[key] = np.concatenate(
                 [image_tools.resize_with_pad(_parse_image(frame), 224, 224) for frame in image], axis=1
@@ -98,6 +101,7 @@ class G2Inputs(transforms.DataTransformFn):
     policy: dict | None = None
     arm: str = "both"
     cameras: tuple[str, ...] | None = None
+    input_layout: str = "legacy"
     _codec: ActionCodec | None = dataclasses.field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -106,7 +110,11 @@ class G2Inputs(transforms.DataTransformFn):
     def __call__(self, data: dict) -> dict:
         if self.policy is None:
             return prepare_inputs(data, self.arm, self.cameras)
-        result = _prepare_images(data, self.arm, self.cameras, history=True)
+        result = (
+            {}
+            if data.get("g2.normalization", False)
+            else _prepare_images(data, self.arm, self.cameras, history=True, input_layout=self.input_layout)
+        )
         result["state"] = encode_state(self.policy, data, self.arm)
         if "actions" in data:
             result["actions"] = self._codec.encode(data["actions"], data)

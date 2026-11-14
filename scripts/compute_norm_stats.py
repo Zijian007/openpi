@@ -115,13 +115,16 @@ def compute_norm_stats(config: _config.TrainConfig, max_frames: int | None = Non
         )
 
     keys = ["state", "actions"]
-    stats = {key: normalize.RunningStats() for key in keys}
+    factory = getattr(data_config.dataset_factory, "normalization_statistics", normalize.RunningStats)
+    stats = {key: factory() for key in keys}
 
     for batch in tqdm.tqdm(data_loader, total=num_batches, desc="Computing stats"):
         for key in keys:
             stats[key].update(np.asarray(batch[key]))
 
     norm_stats = {key: stats.get_statistics() for key, stats in stats.items()}
+    norm_stats = {key: normalize.NormStats(**value) if isinstance(value, dict) else value
+                  for key, value in norm_stats.items()}
 
     output_path = config.assets_dirs / (data_config.asset_id or data_config.repo_id)
     print(f"Writing stats to: {output_path}")

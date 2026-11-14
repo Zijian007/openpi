@@ -5,24 +5,23 @@ from __future__ import annotations
 
 import argparse
 import codecs
-from contextlib import ExitStack
 import datetime as dt
 import errno
 import json
 import os
-from pathlib import Path
 import pty
 import re
 import signal
-from string import Formatter
 import subprocess
 import sys
 import tempfile
 import termios
+from contextlib import ExitStack
+from pathlib import Path
+from string import Formatter
 from zoneinfo import ZoneInfo
 
 import yaml
-
 from openpi.adapters.g2 import config as g2_config
 from openpi.adapters.g2.training_config import to_native
 from openpi.adapters.g2.wandb_logging import install as install_g2_wandb
@@ -182,7 +181,7 @@ def _setup_runtime(settings):
 
 
 def _check_dataset(settings):
-    from g2_policy_protocol.data.sources import resolve_sources
+    from g2_policy_protocol.processing.dataset_sources import resolve_sources
 
     for source in resolve_sources(settings["data"], base_dir=PROJECT_ROOT):
         try:
@@ -198,10 +197,12 @@ def _check_source(root, settings):
     info = json.loads((root / "meta/info.json").read_text())
     if info.get("codebase_version") != "v2.1":
         raise ValueError(f"Expected LeRobot v2.1 in {root}, got {info.get('codebase_version')!r}")
-    from g2_policy_protocol.data.dataset import validate_dataset_contract
+    from g2_policy_protocol.contracts.dataset import validate_dataset_contract
 
     validate_dataset_contract(
-        info.get("features", {}), info, settings["policy"],
+        info.get("features", {}),
+        info,
+        settings["policy"],
         tuple(f"observation.images.{camera}" for camera in g2_config.selected_cameras(settings)),
     )
 
@@ -211,7 +212,8 @@ def _run_stage(stage: str, snapshot: Path):
     settings = to_native(payload["settings"])
     _setup_runtime(settings)  # must precede importing JAX/LeRobot
     config = g2_config.build_train_config(
-        settings, tuple(payload["extra_args"]),
+        settings,
+        tuple(payload["extra_args"]),
         resume_checkpoint=Path(payload["resume_checkpoint"]) if payload.get("resume_checkpoint") else None,
         resume_training=payload.get("training_state_config"),
     )
@@ -264,7 +266,8 @@ def _run_command(command: list[str], *, log_path: Path | None = None) -> None:
             resize_terminal()
         try:
             process = subprocess.Popen(
-                [sys.executable, *command], cwd=PROJECT_ROOT,
+                [sys.executable, *command],
+                cwd=PROJECT_ROOT,
                 stdout=slave_fd if use_pty else subprocess.PIPE if log else None,
                 stderr=subprocess.STDOUT if log else None,
             )
@@ -359,14 +362,18 @@ def main(argv: list[str] | None = None) -> None:
         mode = settings["normalization"]["mode"]
         signature_path = norm_path.with_name("g2_norm_config.yaml")
         skip_norm = mode == "skip" or (
-            mode == "auto" and norm_path.is_file() and signature_path.is_file()
+            mode == "auto"
+            and norm_path.is_file()
+            and signature_path.is_file()
             and g2_config.read_yaml(signature_path) == g2_config.normalization_signature(settings)
         )
     payload = {"settings": g2_config.public_settings(settings), "extra_args": list(extra_args)}
     if resume_checkpoint is not None:
         payload.update(resume_checkpoint=str(resume_checkpoint), training_state_config=resume_training)
         print(f"Resume checkpoint: {resume_checkpoint} (step={resume_checkpoint.name})")
-        print(f"Target total steps: {settings['training']['num_train_steps']}; decay_steps: {settings['training']['decay_steps']}")
+        print(
+            f"Target total steps: {settings['training']['num_train_steps']}; decay_steps: {settings['training']['decay_steps']}"
+        )
         print("Normalization: checkpoint assets (normalization.mode only applies to new training)")
     print(f"YAML: {args.config.resolve()}\nTrainConfig: {name}\nRun: {run_dir}\nCheckpoint: {ckpt_dir}")
     print(f"Norm stats: {norm_path} (skip={skip_norm})")

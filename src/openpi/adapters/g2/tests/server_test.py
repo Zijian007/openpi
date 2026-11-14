@@ -1,8 +1,9 @@
 import asyncio
 from types import SimpleNamespace
 
-from g2_policy_protocol import codec
+from g2_policy_protocol.runtime import codec
 from g2_policy_protocol import protocol
+from g2_policy_protocol.contracts.policy import resolve_policy
 import numpy as np
 import pytest
 import websockets
@@ -47,6 +48,7 @@ def test_configured_camera_subset_and_state_source_reach_policy(requires_joint_s
         image_encoding="raw",
         metadata={
             "arm": arm,
+            "policy_contract": resolve_policy({"state": {"joint": {"enabled": requires_joint_state}}}, horizon=2),
             "required_cameras": ["head_color"],
             "requires_joint_state": requires_joint_state,
             "execution_steps": 10,
@@ -84,6 +86,7 @@ def test_non_pose_wire_uses_shared_contract_and_rejects_private_dialect(accepted
     from openpi.adapters.g2.tests.geometry_test import set_joint_action
 
     set_joint_action(settings, quantity)
+    settings["timing"]["action_horizon"] = 3
     calls = []
 
     class Policy:
@@ -118,7 +121,12 @@ def test_non_pose_wire_uses_shared_contract_and_rejects_private_dialect(accepted
     server = G2PolicyServer(
         Policy(),
         image_encoding="raw",
-        metadata={"policy_contract": settings, "requires_joint_state": True, "required_cameras": ["head_color"], "action_horizon": 3},
+        metadata={
+            "policy_contract": settings,
+            "requires_joint_state": True,
+            "required_cameras": ["head_color"],
+            "action_horizon": 3,
+        },
     )
     ws = Websocket()
     asyncio.run(server._handler(ws))  # noqa: SLF001
@@ -221,3 +229,24 @@ def test_relative_state_only_declares_references_used_by_its_space(space):
     if space == "joint":
         assert "observation/pose" not in observed[0]
         assert "observation/command_pose" not in observed[0]
+
+
+@pytest.mark.parametrize("checkpoint_metadata", [None, {}, {"policy_contract": {}}, {"policy_contract": "invalid"}])
+def test_g2_server_rejects_missing_checkpoint_contract(checkpoint_metadata):
+    with pytest.raises(ValueError, match="checkpoint policy_contract"):
+        G2PolicyServer(None, metadata=checkpoint_metadata)
+
+
+def test_contract_controls_joint_requirement_frequency_and_horizon():
+    from openpi.adapters.g2.server import connection_metadata
+
+    contract = resolve_policy({"state": {"joint": {"enabled": True}}, "timing": {"sample_hz": 20}}, horizon=7)
+    checkpoint_metadata = {"policy_contract": contract, "requires_joint_state": False, "policy_hz": 99}
+    handshake = protocol.build_metadata(**connection_metadata(checkpoint_metadata))
+    assert handshake["requires_joint_state"] is True
+    assert handshake["observation_spec"]["joint"] is True
+    assert handshake["policy_hz"] == 20
+    assert handshake["action_horizon"] == 7
+    assert checkpoint_metadata["requires_joint_state"] is False
+    with pytest.raises(ValueError, match="action_horizon.*disagrees"):
+        connection_metadata({**checkpoint_metadata, "action_horizon": 8})

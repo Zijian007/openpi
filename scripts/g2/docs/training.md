@@ -80,6 +80,7 @@ bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/multi_dataset.yaml --
 | `training.smoke` | 短跑：batch=1、20 步、独立实验名、默认关 W&B |
 | `policy.timing.action_horizon` | 预测帧数，默认 50，必须写在 YAML 里 |
 | `model.discrete_state_input` | 状态是否编进 prompt；宽于 32 维必须 true |
+| `model.type` | 模型适配器类型；PI05 的历史图像排布由适配器和 checkpoint 自动选择，不作为训练参数暴露 |
 | `normalization.mode` | 新训练 `auto` / `force` / `skip`；续训读 checkpoint |
 | `checkpoints.overwrite` | `true` 会删掉同名实验的全部权重 |
 | `runtime.gpus` | 写入 `CUDA_VISIBLE_DEVICES`；已有环境变量优先 |
@@ -167,7 +168,24 @@ bash scripts/g2/train/train_pipeline.sh --resume --num-train-steps 60000
 
 归一化和训练用同一份解析结果。`auto` 只在统计文件和配置签名都匹配时复用。数据变了路径没变，用 `--force-norm`。每份 checkpoint 的 `assets/g2_train_config.yaml` 保存实际生效配置；部署从这里恢复，不受后来改 YAML 的影响。
 
+G2 统计阶段不解码视频，只读取所需的低维列。每个 worker、每个数据源最多缓存两个 4096 行数据块，
+减少重叠动作窗口的重复读取；缓存不用于正式训练，也不写入 checkpoint。`scope: chunk` 的 SE(3) 编码
+批量处理整段轨迹并复用各臂的参考逆矩阵。默认仍遍历全部有效样本，保留混合比例、插值、历史和边界规则。
+`training.num_workers` 同样控制统计阶段的 worker 数；`normalization.max_frames` 可限制统计样本窗口数，
+但会将全量统计改成抽样估计，不限制正式训练数据量。
+
 ## 微调
+
+### 与 LeRobot 对齐的 PI05 输入
+
+新 PI05 训练固定使用公共 flat-history 输入约定，使用公共实现按时间拼接状态、横向拼接历史图像，
+并将各相机的拼图 letterbox 成 224×224。两帧双臂 pose/rot6d 状态为 40 维，动作的有效维度为 20，
+模型内部补到 32 维。配对的 LeRobot 配置是 `lerobot-finetune/scripts/g2/configs/train/pi05/mixed2.yaml`。
+两边共用 G2 统计实现，均统计包含重复末尾目标的完整 chunk；归一化、状态 token 和动作补齐约定对应一致。
+JAX/PyTorch 权重格式、随机数、图像增强及数值算子仍由各自后端实现，不保证训练轨迹或最终权重逐位一致。
+
+旧 checkpoint 的布局从 checkpoint 快照恢复；没有布局记录的旧 checkpoint 使用 `legacy`，保留旧图像处理。
+新训练不需要选择布局；恢复旧实验时也不需要把内部布局复制到 YAML。
 
 默认 vision/language LoRA、动作专家全参。至少一个模块必须可训练。
 

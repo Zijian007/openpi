@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import pickle
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,33 +8,43 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 import yaml
-
-from openpi import transforms
 from openpi.adapters.g2 import config as g2_config
-from openpi.adapters.g2.data import DatasetFactory
-from openpi.adapters.g2.data import RepackG2
+from openpi.adapters.g2.data import DatasetFactory, G2Dataset, RepackG2
 from openpi.adapters.g2.mixture import prepare_mixture
 from openpi.adapters.g2.resume import resolve_resume
 from openpi.adapters.g2.tests.dataset_test import RecordedDataset
 from openpi.adapters.g2.transforms import G2Inputs
 from openpi.training.config import DataConfig
 
+from openpi import transforms
+
 
 def settings_for(tmp_path):
     settings = g2_config.resolve_settings(g2_config.load_settings(), {"resume": False})
-    settings["data"] = {"root": str(tmp_path), "cameras": ["head_color"], "image_size": [224, 224],
-                        "sources": [{"path": "a", "weight": 3}, {"path": "b", "weight": 1}]}
+    settings["data"] = {
+        "root": str(tmp_path),
+        "cameras": ["head_color"],
+        "image_size": [224, 224],
+        "sources": [{"path": "a", "weight": 3}, {"path": "b", "weight": 1}],
+    }
     settings["policy"]["timing"].update(sample_hz=4, action_horizon=3)
     for name in ("a", "b"):
         meta = tmp_path / name / "meta"
         meta.mkdir(parents=True)
-        (meta / "info.json").write_text(json.dumps({
-            "codebase_version": "v2.1", "fps": 4,
-            "features": {"state.pose": {"shape": [20]}, "action.pose": {"shape": [20]},
-                         "observation.images.head_color": {"shape": [3, 8, 8]}},
-        }))
-        (meta / "episodes.jsonl").write_text("\n".join(
-            json.dumps({"episode_index": i, "length": 4}) for i in range(2)))
+        (meta / "info.json").write_text(
+            json.dumps(
+                {
+                    "codebase_version": "v2.1",
+                    "fps": 4,
+                    "features": {
+                        "state.pose": {"shape": [20]},
+                        "action.pose": {"shape": [20]},
+                        "observation.images.head_color": {"shape": [3, 8, 8]},
+                    },
+                }
+            )
+        )
+        (meta / "episodes.jsonl").write_text("\n".join(json.dumps({"episode_index": i, "length": 4}) for i in range(2)))
         (meta / "episodes_stats.jsonl").write_text("")
     prepare_mixture(settings, base_dir=tmp_path)
     return settings
@@ -107,9 +118,14 @@ def test_multi_source_resume_uses_saved_asset_and_checks_identity(tmp_path):
     (checkpoint / "_CHECKPOINT_METADATA").write_text(json.dumps({"commit_timestamp_nsecs": 1}))
     for name in ("params", "train_state"):
         (checkpoint / name / "_METADATA").write_text("{}")
-    (checkpoint / "assets" / g2_config.CHECKPOINT_CONFIG).write_text(yaml.safe_dump({
-        "settings": g2_config.public_settings(settings), "extra_args": [],
-    }))
+    (checkpoint / "assets" / g2_config.CHECKPOINT_CONFIG).write_text(
+        yaml.safe_dump(
+            {
+                "settings": g2_config.public_settings(settings),
+                "extra_args": [],
+            }
+        )
+    )
     norm = checkpoint / "assets" / settings["mixture"]["asset_id"] / "norm_stats.json"
     norm.parent.mkdir()
     norm.write_text("{}")
@@ -127,8 +143,9 @@ def test_multi_source_dry_run_reports_realized_proportions(tmp_path, capsys):
     source["resolved"].pop("mixture")
     config = tmp_path / "train.yaml"
     config.write_text(yaml.safe_dump(source))
-    spec = importlib.util.spec_from_file_location("g2_source_pipeline_test",
-                                               g2_config.PROJECT_ROOT / "scripts/g2/train/train_pipeline.py")
+    spec = importlib.util.spec_from_file_location(
+        "g2_source_pipeline_test", g2_config.PROJECT_ROOT / "scripts/g2/train/train_pipeline.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.main(["--config", str(config), "--dry-run"])
@@ -154,9 +171,11 @@ def test_norm_mixture_uses_all_samples_without_decoding_videos(tmp_path):
             raise AssertionError("normalization must not decode images")
 
     data = DataConfig(
-        repo_id="mixture", asset_id=settings["mixture"]["asset_id"],
-        dataset_factory=DatasetFactory(settings["policy"], ("head_color",), sources,
-                                       mixture=settings["mixture"], seed=settings["training"]["seed"]),
+        repo_id="mixture",
+        asset_id=settings["mixture"]["asset_id"],
+        dataset_factory=DatasetFactory(
+            settings["policy"], ("head_color",), sources, mixture=settings["mixture"], seed=settings["training"]["seed"]
+        ),
         repack_transforms=transforms.Group(inputs=[RepackG2(settings["policy"], ("head_color",))]),
         data_transforms=transforms.Group(inputs=[G2Inputs(settings["policy"], "right", ("head_color",))]),
     )
@@ -164,8 +183,13 @@ def test_norm_mixture_uses_all_samples_without_decoding_videos(tmp_path):
     spec = importlib.util.spec_from_file_location("g2_mixture_norm_test", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    config = SimpleNamespace(data=SimpleNamespace(create=lambda *args: data), assets_dirs=tmp_path / "assets",
-                             model=SimpleNamespace(action_horizon=3), batch_size=7, num_workers=0)
+    config = SimpleNamespace(
+        data=SimpleNamespace(create=lambda *args: data),
+        assets_dirs=tmp_path / "assets",
+        model=SimpleNamespace(action_horizon=3),
+        batch_size=7,
+        num_workers=0,
+    )
     with patch("lerobot.common.datasets.lerobot_dataset.LeRobotDataset", Raw):
         loader, batches = module.create_torch_dataloader(data, 3, 7, config.model, 0)
         arrays = [batch["state"] for batch in loader]
@@ -178,3 +202,88 @@ def test_norm_mixture_uses_all_samples_without_decoding_videos(tmp_path):
     result = json.loads((config.assets_dirs / data.asset_id / "norm_stats.json").read_text())
     np.testing.assert_allclose(result["norm_stats"]["state"]["mean"][0], 56.5)
     np.testing.assert_allclose(result["norm_stats"]["state"]["mean"], np.concatenate(arrays).mean(axis=0), atol=1e-5)
+
+
+@pytest.mark.parametrize("kind", ["pose", "joint"])
+@pytest.mark.parametrize("reference", ["state", "action"])
+def test_norm_column_cache_preserves_resampling_boundaries_and_owned_arrays(kind, reference):
+    from datasets import Dataset
+    from g2_policy_protocol.contracts.policy import resolve_policy
+    from g2_policy_protocol.processing.temporal_dataset import TemporalDataset
+
+    raw = RecordedDataset()
+    for row in raw.hf_dataset:
+        row["state.arm_base"] = row["state.pose"][:9].copy()
+    raw.meta.features["state.arm_base"] = {}
+    raw.hf_dataset = Dataset.from_list(raw.hf_dataset).with_format("torch")
+    policy = resolve_policy(
+        {
+            "state": {
+                "pose": {
+                    "coordinates": {"parent_frame": "arm_base_link"},
+                    "delta": True,
+                    "method": "se3",
+                    "reference": {"source": "state", "scope": "chunk"},
+                },
+                "joint": {
+                    "enabled": True,
+                    "delta": True,
+                    "method": "component",
+                    "reference": {"source": reference, "scope": "chunk"},
+                },
+            },
+            "action": {
+                "pose": {"enabled": kind == "pose"},
+                "joint": {
+                    "enabled": kind == "joint",
+                    "delta": True,
+                    "method": "component",
+                    "reference": {"source": reference, "scope": "chunk"},
+                },
+            },
+            "timing": {"sample_hz": 8, "history_steps": 2},
+        },
+        horizon=5,
+    )
+    temporal = TemporalDataset(raw, policy, ("head_color",), 5)
+    cached = G2Dataset([temporal], ("head_color",)).normalization_dataset()
+    rows = cached.dataset.parts[0]._normalization_rows  # noqa: SLF001
+    rows.block_size = 3  # Exercise block eviction and windows spanning block boundaries.
+    assert rows.rows.column_names == sorted(
+        {"state.pose", "state.joint", "state.arm_base", f"action.{kind}"}
+        | ({"action.joint"} if reference == "action" else set())
+    )
+    repack = RepackG2(policy, ("head_color",))
+    encode = G2Inputs(policy, "both", ("head_color",))
+    for index in [*range(len(temporal)), 0, len(temporal) - 1]:
+        expected = temporal.sample(index, images=False)
+        expected["observation.images.head_color"] = np.zeros((3, 1, 1), np.uint8)
+        actual = cached[index]
+        for key in ("state", "actions"):
+            np.testing.assert_array_equal(encode(repack(actual))[key], encode(repack(expected))[key])
+        assert len(rows._blocks) <= 2  # noqa: SLF001
+    sample = cached[0]
+    sample["state.pose"][:] = -100
+    sample["g2.actions"][:] = -100
+    np.testing.assert_array_equal(cached[0]["state.pose"], temporal.sample(0, images=False)["state.pose"])
+    assert temporal._normalization_rows is None  # noqa: SLF001
+    restored = pickle.loads(pickle.dumps(cached))
+    assert not restored.dataset.parts[0]._normalization_rows._blocks  # noqa: SLF001
+    np.testing.assert_array_equal(restored[0]["g2.actions"], cached[0]["g2.actions"])
+
+
+def test_norm_column_cache_works_with_spawned_workers_and_partial_batches():
+    from datasets import Dataset
+    from g2_policy_protocol.contracts.policy import resolve_policy
+    from g2_policy_protocol.processing.temporal_dataset import TemporalDataset
+    from torch.utils.data import DataLoader
+
+    raw = RecordedDataset()
+    raw.hf_dataset = Dataset.from_list(raw.hf_dataset).with_format("torch")
+    policy = resolve_policy({"timing": {"sample_hz": 4}}, horizon=3)
+    cached = G2Dataset([TemporalDataset(raw, policy, ("head_color",), 3)], ("head_color",)).normalization_dataset()
+    expected = np.stack([cached[index]["g2.actions"] for index in range(len(cached))])
+    loader = DataLoader(cached, batch_size=3, num_workers=2, multiprocessing_context="spawn", timeout=30)
+    batches = list(loader)
+    assert [len(batch["g2.actions"]) for batch in batches] == [3, 3, 2]
+    np.testing.assert_array_equal(np.concatenate([batch["g2.actions"].numpy() for batch in batches]), expected)

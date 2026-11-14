@@ -52,8 +52,6 @@ def _warmup_observation(policy) -> dict:
     from openpi.adapters.g2.contract import CAMERA_OBSERVATION_KEYS
     from openpi.adapters.g2.server import connection_metadata
 
-    if not policy.metadata.get("policy_contract"):
-        raise ValueError("G2 warmup requires the checkpoint policy_contract")
     wire = connection_metadata(policy.metadata)
     spec = wire["observation_spec"]
     blank = np.zeros((224, 224, 3), np.uint8)

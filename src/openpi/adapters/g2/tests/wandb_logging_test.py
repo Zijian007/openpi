@@ -1,7 +1,17 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from openpi.adapters.g2 import wandb_logging
+
+
+@pytest.fixture(autouse=True)
+def restore_logging(monkeypatch):
+    monkeypatch.setattr(wandb_logging.wandb, "init", wandb_logging.wandb.init)
+    monkeypatch.setattr(wandb_logging.wandb, "log", wandb_logging.wandb.log)
+    yield
+    wandb_logging.uninstall()
 
 
 def _config(tmp_path, *, project="G2_openpi", exp_name="exp"):
@@ -22,7 +32,7 @@ def test_experiment_wandb_dir_sits_next_to_checkpoints(tmp_path):
 
 def test_install_converts_must_resume_and_writes_id(tmp_path, monkeypatch):
     config = _config(tmp_path)
-    run = SimpleNamespace(id="newid", step=0)
+    run = SimpleNamespace(id="newid", step=0, log=Mock())
     init = Mock(return_value=run)
     monkeypatch.setattr(wandb_logging, "_original_init", init)
     monkeypatch.setattr(wandb_logging.wandb, "run", run)
@@ -38,7 +48,7 @@ def test_install_converts_must_resume_and_writes_id(tmp_path, monkeypatch):
 
 def test_resume_failure_starts_a_new_run(tmp_path, monkeypatch):
     config = _config(tmp_path)
-    run = SimpleNamespace(id="fresh", step=0)
+    run = SimpleNamespace(id="fresh", step=0, log=Mock())
     init = Mock(side_effect=[RuntimeError("deleted"), run])
     monkeypatch.setattr(wandb_logging, "_original_init", init)
     monkeypatch.setattr(wandb_logging.wandb, "run", run)
@@ -54,7 +64,57 @@ def test_resume_failure_starts_a_new_run(tmp_path, monkeypatch):
 
 def test_log_remaps_step_zero_after_resume(monkeypatch):
     log = Mock()
-    monkeypatch.setattr(wandb_logging, "_original_log", log)
-    monkeypatch.setattr(wandb_logging.wandb, "run", SimpleNamespace(id="r", step=3701))
+    monkeypatch.setattr(wandb_logging.wandb, "run", SimpleNamespace(id="r", step=3701, log=log))
     wandb_logging._patched_log({"camera_views": "img"}, step=0)
     assert log.call_args.kwargs["step"] == 3701
+
+
+def test_init_backfills_through_run_and_preserves_log_wrapper(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    run = SimpleNamespace(id="resumed", step=10, log=Mock())
+    preinit_log = Mock(side_effect=AssertionError("cached pre-init log must not be called"))
+    monkeypatch.setattr(wandb_logging, "_original_log", preinit_log)
+    monkeypatch.setattr(wandb_logging.wandb, "run", None)
+
+    def init(**kwargs):
+        # Match the SDK: init publishes the run and overwrites wandb.log.
+        wandb_logging.wandb.run = run
+        wandb_logging.wandb.log = run.log
+        return run
+
+    monkeypatch.setattr(wandb_logging, "_original_init", init)
+    monkeypatch.setattr(wandb_logging, "local_scalar_history", Mock(return_value={
+        5: {"loss": 3.0}, 20: {"loss": 2.0}, 30: {"loss": 1.0},
+    }))
+    wandb_logging.install(config)
+    assert wandb_logging.wandb.init(id="resumed", resume="must") is run
+    assert [call.kwargs["step"] for call in run.log.call_args_list] == [20, 30]
+    wandb_logging.wandb.log({"camera_views": "img"}, step=0)
+    run.log.assert_called_with({"camera_views": "img"}, step=10)
+    preinit_log.assert_not_called()
+
+
+def test_log_retry_uses_reconnected_run_and_keeps_wrapper(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    failed_run = SimpleNamespace(id="same", step=10, log=Mock(side_effect=BrokenPipeError()))
+    resumed_run = SimpleNamespace(id="same", step=10, log=Mock())
+    monkeypatch.setattr(wandb_logging.wandb, "run", failed_run)
+
+    def finish():
+        wandb_logging.wandb.run = None
+
+    def init(**kwargs):
+        assert kwargs["id"] == "same"
+        wandb_logging.wandb.run = resumed_run
+        wandb_logging.wandb.log = resumed_run.log
+        return resumed_run
+
+    monkeypatch.setattr(wandb_logging.wandb, "finish", finish)
+    monkeypatch.setattr(wandb_logging, "_original_init", init)
+    monkeypatch.setattr(wandb_logging, "local_scalar_history", Mock(return_value={20: {"loss": 2.0}}))
+    wandb_logging.install(config)
+    wandb_logging.wandb.log({"loss": 1.0}, step=30)
+    assert [call.kwargs["step"] for call in resumed_run.log.call_args_list] == [20, 30]
+    wandb_logging.wandb.log({"camera_views": "img"}, step=0)
+    resumed_run.log.assert_called_with({"camera_views": "img"}, step=10)
+    failed_run.log.assert_called_once()

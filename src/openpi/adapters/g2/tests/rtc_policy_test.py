@@ -1,19 +1,20 @@
 import copy
 from types import SimpleNamespace
 
-from g2_policy_protocol.data.encoding import action_dimensions
 import numpy as np
 import pytest
 import torch
+from g2_policy_protocol.processing.encoding import action_dimensions
 
 pytest.importorskip("flax")
 
-from openpi import transforms
 from openpi.adapters.g2 import transforms as g2_transforms
 from openpi.adapters.g2.policy import G2Policy
 from openpi.models import model
 from openpi.models.rtc import RTCConfig
 from openpi.policies.policy import Policy as NativePolicy
+
+from openpi import transforms
 
 
 def _absolute_settings():
@@ -45,8 +46,7 @@ def test_absolute_single_arm_rtc_uses_pose_for_inactive_arm(tmp_path, monkeypatc
     monkeypatch.setattr(config_lib.DataConfigFactory, "_load_norm_stats", lambda *args: None)
     monkeypatch.setattr(config_lib.ModelTransformFactory, "__call__", lambda *args: transforms.Group())
     from openpi.adapters.g2.config import POLICY_DEFAULTS
-    from openpi.adapters.g2.tests.geometry_test import set_encoding
-    from openpi.adapters.g2.tests.geometry_test import set_state_space
+    from openpi.adapters.g2.tests.geometry_test import set_encoding, set_state_space
 
     settings = copy.deepcopy(POLICY_DEFAULTS)
     set_state_space(settings, state_space)
@@ -197,9 +197,11 @@ def test_joint_state_with_independent_pose_reference_round_trips_rtc(tmp_path, m
 
     from openpi.adapters.g2.config import POLICY_DEFAULTS
     from openpi.adapters.g2.data import LeRobotG2DataConfig
-    from openpi.adapters.g2.tests.geometry_test import poses
-    from openpi.adapters.g2.tests.geometry_test import set_encoding
-    from openpi.adapters.g2.tests.geometry_test import set_state_space
+    from openpi.adapters.g2.tests.geometry_test import (
+        poses,
+        set_encoding,
+        set_state_space,
+    )
     from openpi.training import config as native_config
 
     settings = copy.deepcopy(POLICY_DEFAULTS)
@@ -255,8 +257,7 @@ def test_rtc_other_control_quantities_keep_wire_units(tmp_path, monkeypatch, arm
 
     from openpi.adapters.g2.config import POLICY_DEFAULTS
     from openpi.adapters.g2.data import LeRobotG2DataConfig
-    from openpi.adapters.g2.tests.geometry_test import set_joint_action
-    from openpi.adapters.g2.tests.geometry_test import set_state_space
+    from openpi.adapters.g2.tests.geometry_test import set_joint_action, set_state_space
     from openpi.training import config as native_config
 
     settings = copy.deepcopy(POLICY_DEFAULTS)

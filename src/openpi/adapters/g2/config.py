@@ -10,19 +10,19 @@ import dataclasses
 import hashlib
 import json
 import math
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
-from g2_policy_protocol import protocol
-from g2_policy_protocol.data import policy as policy_config
-from g2_policy_protocol.data.dataset import action_label_column
-from g2_policy_protocol.data.encoding import action_dimensions
-from g2_policy_protocol.data.sources import image_size
-from g2_policy_protocol.data.sources import resolve_sources
 import yaml
+from g2_policy_protocol import protocol
+from g2_policy_protocol.contracts import policy as policy_config
+from g2_policy_protocol.contracts.dataset import action_label_column
+from g2_policy_protocol.processing.dataset_sources import image_size, resolve_sources
+from g2_policy_protocol.processing.encoding import action_dimensions
 
 from openpi.adapters.g2 import training_config as training_schema
+from openpi.adapters.g2.pi05_inputs import FLAT_HISTORY
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 CONFIG_DIR = PROJECT_ROOT / "scripts/g2/configs"
@@ -95,7 +95,9 @@ SCHEMA = {
     "run": {"smoke"},
     "data": None,
     "policy": None,
-    "model": {"discrete_state_input", "params_path"},
+    # input_layout is resolved internally from the model adapter/checkpoint;
+    # it is intentionally absent from training_config.SOURCE_FIELDS.
+    "model": {"discrete_state_input", "params_path", "input_layout"},
     "training": {
         "batch_size",
         "num_workers",
@@ -159,7 +161,14 @@ def read_yaml(path: Path) -> dict[str, Any]:
 
 def normalize_settings(settings: dict[str, Any]) -> dict[str, Any]:
     """Validate a self-contained public checkpoint at its loading boundary."""
-    result = training_schema.complete_finetuning(training_schema.to_native(settings))
+    source = copy.deepcopy(settings)
+    # Checkpoint snapshots may carry this resolved implementation detail; it is
+    # intentionally rejected in user-authored training YAML.
+    saved_layout = source.get("model", {}).pop("input_layout", None)
+    saved_layout = saved_layout or source.get("resolved", {}).get("input_layout")
+    result = training_schema.complete_finetuning(training_schema.to_native(source))
+    # Old snapshots keep their original image preprocessing and input layout.
+    result["model"]["input_layout"] = saved_layout or "legacy"
     for group in ("state", "action"):
         coordinates = result["policy"][group]["pose"]["coordinates"]
         for key, value in policy_config.COORDINATES.items():
@@ -194,7 +203,11 @@ def load_settings(path: Path = DEFAULT_CONFIG) -> dict[str, Any]:
         elif "image_size" in override.get("data", {}):
             raw["data"]["image_size"] = override["data"]["image_size"]
         policy_config.merge(raw, override)
-    return training_schema.complete_finetuning(raw)
+    raw = training_schema.complete_finetuning(raw)
+    # New experiments use the single canonical PI05 input contract. Legacy is
+    # selected only when loading a checkpoint that explicitly records it.
+    raw["model"]["input_layout"] = FLAT_HISTORY
+    return raw
 
 
 def resolve_settings(settings: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
@@ -246,7 +259,9 @@ def asset_id(settings):
     if "sources" not in settings["data"]:
         return settings["data"]["repo_id"]
     if "mixture" not in settings:
-        raise ValueError("Multi-source training needs resolved mixture metadata; run scripts/g2/train/train_pipeline.sh")
+        raise ValueError(
+            "Multi-source training needs resolved mixture metadata; run scripts/g2/train/train_pipeline.sh"
+        )
     return settings["mixture"]["asset_id"]
 
 
@@ -305,6 +320,8 @@ def validate_settings(settings: dict[str, Any]) -> None:
     if size is not None and size != (224, 224):
         raise ValueError("OpenPI Pi05 requires data.image_size: [224, 224]")
     policy_config.validate_policy(settings["policy"])
+    if settings["model"]["input_layout"] not in ("legacy", "pi05_flat_history_v1"):
+        raise ValueError("model.input_layout must be legacy or pi05_flat_history_v1")
     if state_dimension(settings) > 32 and not settings["model"]["discrete_state_input"]:
         raise ValueError("Combined/history states wider than 32 require discrete_state_input: true")
 
@@ -411,14 +428,16 @@ def validate_settings(settings: dict[str, Any]) -> None:
 
 
 def build_train_config(
-    settings: dict[str, Any], extra_args: tuple[str, ...] = (), *,
-    resume_checkpoint: Path | None = None, resume_training: dict | None = None,
+    settings: dict[str, Any],
+    extra_args: tuple[str, ...] = (),
+    *,
+    resume_checkpoint: Path | None = None,
+    resume_training: dict | None = None,
 ):
     """Build exactly the same TrainConfig for both stages and for inference."""
     from openpi.adapters.g2 import presets
     from openpi.models.pi0_config import LoRAOptions
-    from openpi.training import optimizer
-    from openpi.training import weight_loaders
+    from openpi.training import optimizer, weight_loaders
 
     name = training_config_name(settings)
     arm = settings["experiment"]["arm"]
@@ -461,6 +480,7 @@ def build_train_config(
         assets=dataclasses.replace(base.data.assets, asset_id=asset),
         policy=copy.deepcopy(policy),
         cameras=selected_cameras(settings),
+        input_layout=settings["model"]["input_layout"],
     )
     # Preserve the normal warmup/decay schedule in a 20-step smoke run.
     decay_steps = train["decay_steps"] or (
@@ -523,16 +543,22 @@ def build_train_config(
         config = dataclasses.replace(config, optimizer=advanced.optimizer, ema_decay=advanced.ema_decay)
     if resume_training is not None:
         config = dataclasses.replace(
-            config, optimizer=dataclasses.replace(config.optimizer, **resume_training["optimizer"]),
+            config,
+            optimizer=dataclasses.replace(config.optimizer, **resume_training["optimizer"]),
             ema_decay=resume_training["ema_decay"],
             lr_schedule=dataclasses.replace(config.lr_schedule, **resume_training["lr_schedule"]),
         )
     if resume_checkpoint is not None:
         config = dataclasses.replace(
-            config, resume_step=int(resume_checkpoint.name),
-            data=dataclasses.replace(config.data, assets=dataclasses.replace(
-                config.data.assets, assets_dir=str(resume_checkpoint / "assets"),
-            )),
+            config,
+            resume_step=int(resume_checkpoint.name),
+            data=dataclasses.replace(
+                config.data,
+                assets=dataclasses.replace(
+                    config.data.assets,
+                    assets_dir=str(resume_checkpoint / "assets"),
+                ),
+            ),
         )
     snapshot = public_settings(settings)
     return dataclasses.replace(
@@ -540,12 +566,15 @@ def build_train_config(
         checkpoint_assets={
             CHECKPOINT_CONFIG: yaml.safe_dump(
                 {
-                    "settings": snapshot, "extra_args": list(extra_args),
+                    "settings": snapshot,
+                    "extra_args": list(extra_args),
                     "training_state_config": {
-                        "optimizer": dataclasses.asdict(config.optimizer), "ema_decay": config.ema_decay,
+                        "optimizer": dataclasses.asdict(config.optimizer),
+                        "ema_decay": config.ema_decay,
                         "lr_schedule": dataclasses.asdict(config.lr_schedule),
                     },
-                }, sort_keys=False
+                },
+                sort_keys=False,
             )
         },
     )

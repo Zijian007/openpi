@@ -33,18 +33,22 @@ def resolve_resume(settings, extra_args, checkpoint_dir: Path):
 
     saved = g2_config.read_yaml(checkpoint / "assets" / g2_config.CHECKPOINT_CONFIG)
     old = g2_config.normalize_settings(saved["settings"])
+    # The layout is resolved by the checkpoint for a resume. It is an internal
+    # adapter detail, so users should not need to copy it into a new YAML.
+    comparable = copy.deepcopy(settings)
+    comparable["model"]["input_layout"] = old["model"]["input_layout"]
     differences = []
-    if g2_config.finetuning_modes(old) != g2_config.finetuning_modes(settings):
+    if g2_config.finetuning_modes(old) != g2_config.finetuning_modes(comparable):
         differences.append("finetuning modes")
-    if g2_config.model_semantics(old) != g2_config.model_semantics(settings):
+    if g2_config.model_semantics(old) != g2_config.model_semantics(comparable):
         differences.append("model settings")
-    if old["data"] != settings["data"]:
+    if old["data"] != comparable["data"]:
         differences.append("data settings")
-    if old.get("mixture") != settings.get("mixture"):
+    if old.get("mixture") != comparable.get("mixture"):
         differences.append("mixture fingerprint")
     if (
-        g2_config.policy_semantics(old) != g2_config.policy_semantics(settings)
-        or old["experiment"]["arm"] != settings["experiment"]["arm"]
+        g2_config.policy_semantics(old) != g2_config.policy_semantics(comparable)
+        or old["experiment"]["arm"] != comparable["experiment"]["arm"]
     ):
         differences.append("policy semantics")
     state_config = saved.get("training_state_config")
@@ -53,7 +57,7 @@ def resolve_resume(settings, extra_args, checkpoint_dir: Path):
     )
     if state_config is not None:
         decay_steps = state_config["lr_schedule"]["decay_steps"]
-    for key, value in settings["training"].items():
+    for key, value in comparable["training"].items():
         if key in RUN_FIELDS:
             continue
         # null means keep the checkpoint's resolved schedule, even when total steps change.
@@ -65,13 +69,13 @@ def resolve_resume(settings, extra_args, checkpoint_dir: Path):
     saved_extra = tuple(saved.get("extra_args", ()))
     if extra_args and tuple(extra_args) != saved_extra:
         differences.append("optimizer/EMA overrides")
-    if settings["wandb"]["project"] != old["wandb"]["project"]:
+    if comparable["wandb"]["project"] != old["wandb"]["project"]:
         differences.append("wandb.project")
-    if settings["run"]["smoke"] != old["run"]["smoke"]:
+    if comparable["run"]["smoke"] != old["run"]["smoke"]:
         differences.append("run.smoke")
     if differences:
         raise ValueError(f"Cannot resume with changed {', '.join(differences)}; use a new experiment.name")
-    if settings["training"]["num_train_steps"] <= int(checkpoint.name):
+    if comparable["training"]["num_train_steps"] <= int(checkpoint.name):
         raise ValueError(f"Target num_train_steps must exceed checkpoint step {checkpoint.name}")
     norm_path = checkpoint / "assets" / g2_config.asset_id(old) / "norm_stats.json"
     if not norm_path.is_file():
@@ -79,11 +83,11 @@ def resolve_resume(settings, extra_args, checkpoint_dir: Path):
     resolved = copy.deepcopy(old)
     resolved["training"].update({key: settings["training"][key] for key in RUN_FIELDS})
     resolved["training"]["decay_steps"] = decay_steps
-    resolved["runtime"] = copy.deepcopy(settings["runtime"])
-    resolved["checkpoints"] = copy.deepcopy(settings["checkpoints"])
+    resolved["runtime"] = copy.deepcopy(comparable["runtime"])
+    resolved["checkpoints"] = copy.deepcopy(comparable["checkpoints"])
     # A migrated run may have a new name to disambiguate old model-specific names.
-    resolved["experiment"]["name"] = settings["experiment"]["name"]
+    resolved["experiment"]["name"] = comparable["experiment"]["name"]
     # Disabling external logging is independent of the training state. Enabling it
     # on a run without a W&B ID is rejected before model initialization by init_wandb.
-    resolved["wandb"]["mode"] = settings["wandb"]["mode"]
+    resolved["wandb"]["mode"] = comparable["wandb"]["mode"]
     return resolved, saved_extra, checkpoint, state_config

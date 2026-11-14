@@ -19,23 +19,20 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import logging
-from pathlib import Path
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-from g2_policy_protocol import codec
-from g2_policy_protocol import protocol
-from g2_policy_protocol.diagnostics.samples import synthetic_context
 import numpy as np
 import tyro
-from websockets.sync.client import connect
-
-from openpi.adapters.g2.config import DEFAULT_DEPLOY_CONFIG
-from openpi.adapters.g2.config import read_yaml
+from g2_policy_protocol import protocol
+from g2_policy_protocol.diagnostics import synthetic_context
+from g2_policy_protocol.runtime import codec
+from openpi.adapters.g2.config import DEFAULT_DEPLOY_CONFIG, read_yaml
 from openpi.adapters.g2.contract import CAMERA_OBSERVATION_KEYS
-from openpi.adapters.g2.transforms import G2_ACTION_DIM
-from openpi.adapters.g2.transforms import make_g2_example
+from openpi.adapters.g2.transforms import G2_ACTION_DIM, make_g2_example
+from websockets.sync.client import connect
 
 logger = logging.getLogger("g2.smoke_infer")
 

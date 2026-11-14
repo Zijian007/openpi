@@ -2,16 +2,14 @@ import copy
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from g2_policy_protocol.data.geometry import matrix_to_pose
 import numpy as np
 import pytest
-from scipy.spatial.transform import Rotation
-
+from g2_policy_protocol.processing.geometry import matrix_to_pose
 from openpi.adapters.g2.config import POLICY_DEFAULTS
 from openpi.adapters.g2.data import TemporalDataset
-from openpi.adapters.g2.tests.geometry_test import set_joint_action
-from openpi.adapters.g2.tests.geometry_test import set_state_space
+from openpi.adapters.g2.tests.geometry_test import set_joint_action, set_state_space
 from openpi.adapters.g2.transforms import G2Inputs
+from scipy.spatial.transform import Rotation
 
 
 class RecordedDataset:
@@ -90,9 +88,7 @@ def test_combined_history_input_preserves_all_state_values_and_frames():
     from openpi.adapters.g2.data import RepackG2
 
     sample = TemporalDataset(RecordedDataset(), policy, ("head_color",), 2)[2]
-    result = G2Inputs(policy=policy, arm="right", cameras=("head_color",))(
-        RepackG2(policy, ("head_color",))(sample)
-    )
+    result = G2Inputs(policy=policy, arm="right", cameras=("head_color",))(RepackG2(policy, ("head_color",))(sample))
     assert result["state"].shape == (36,)
     assert result["image"]["base_0_rgb"].shape == (224, 448, 3)
     assert result["image"]["base_0_rgb"][0, 0, 0] == 1
@@ -137,10 +133,11 @@ def test_absolute_state_preserves_values_and_grippers(space):
 
 
 def test_full_combined_history_reaches_native_tokenizer_without_changing_action_width(tmp_path, monkeypatch):
-    from openpi import transforms
     from openpi.adapters.g2 import config as adapter_config
     from openpi.adapters.g2.data import LeRobotG2DataConfig
     from openpi.training import config as native_config
+
+    from openpi import transforms
 
     captured = []
 

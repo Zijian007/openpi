@@ -3,18 +3,16 @@
 import copy
 from unittest.mock import patch
 
-from g2_policy_protocol.data.encoding import ActionCodec
-from g2_policy_protocol.data.geometry import matrix_to_pose
-from g2_policy_protocol.data.geometry import pose_to_matrix
 import numpy as np
 import pytest
-from scipy.spatial.transform import Rotation
 import yaml
-
+from g2_policy_protocol.processing.encoding import ActionCodec
+from g2_policy_protocol.processing.geometry import matrix_to_pose, pose_to_matrix
 from openpi.adapters.g2 import config as g2_config
 from openpi.adapters.g2.policy import G2Policy
 from openpi.adapters.g2.server import connection_metadata
 from openpi.adapters.g2.transforms import G2Inputs
+from scipy.spatial.transform import Rotation
 
 
 def resolve(tmp_path, policy):
@@ -60,7 +58,9 @@ def test_independent_coordinates_match_manual_geometry_and_decode_canonical_targ
                     "coordinates": state_pose,
                     "delta": state_relative,
                     "method": "se3" if state_relative else None,
-                    "reference": {"source": "state", "scope": "chunk"} if state_relative else {"source": None, "scope": None},
+                    "reference": {"source": "state", "scope": "chunk"}
+                    if state_relative
+                    else {"source": None, "scope": None},
                 },
             },
             "action": {
@@ -77,8 +77,10 @@ def test_independent_coordinates_match_manual_geometry_and_decode_canonical_targ
     history = np.stack([pair(1), pair(2)])
     targets = np.stack([pair(3), pair(4), pair(5)])
     obs = {
-        "observation/state": history[-1], "observation/pose": history[-1],
-        "observation/pose_history": history, "observation/base_to_parent": transform(0.4),
+        "observation/state": history[-1],
+        "observation/pose": history[-1],
+        "observation/pose_history": history,
+        "observation/base_to_parent": transform(0.4),
     }
     inputs = G2Inputs(policy=settings["policy"], arm="right", cameras=())
     encoded = inputs(dict(obs, actions=targets))
@@ -171,9 +173,7 @@ def test_invalid_pose_settings_report_the_group(tmp_path, group, pose, message):
 
 @pytest.mark.parametrize("group", ["state", "action"])
 def test_dynamic_parent_in_either_group_is_advertised_and_used(tmp_path, group):
-    settings = resolve(
-        tmp_path, {group: {"pose": {"coordinates": {"parent_frame": "arm_base_link"}}}}
-    )
+    settings = resolve(tmp_path, {group: {"pose": {"coordinates": {"parent_frame": "arm_base_link"}}}})
     metadata = connection_metadata({"policy_contract": settings["policy"], "required_cameras": []})
     assert "base_to_parent" in metadata["observation_spec"]["context_keys"]
     obs = {"observation/state": pair(2), "observation/pose": pair(2), "observation/base_to_parent": transform(0.3)}
@@ -184,10 +184,15 @@ def test_dynamic_parent_in_either_group_is_advertised_and_used(tmp_path, group):
     canonical = dict(obs, actions=pair(3)[None])
     for key in ("observation/state", "observation/pose", "actions"):
         value = canonical[key]
-        canonical[key] = np.concatenate([
-            matrix_to_pose(transform(0.3) @ pose_to_matrix(value[..., offset:offset + 10]), value[..., offset + 9])
-            for offset in (0, 10)
-        ], axis=-1)
+        canonical[key] = np.concatenate(
+            [
+                matrix_to_pose(
+                    transform(0.3) @ pose_to_matrix(value[..., offset : offset + 10]), value[..., offset + 9]
+                )
+                for offset in (0, 10)
+            ],
+            axis=-1,
+        )
     expected = G2Inputs(policy=static["policy"], arm="right", cameras=())(canonical)
     key = "state" if group == "state" else "actions"
     np.testing.assert_allclose(result[key], expected[key], atol=2e-6)

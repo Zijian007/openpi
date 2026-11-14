@@ -1,11 +1,11 @@
 """Guard the dependency direction: robot adapters may depend on OpenPI, never the reverse."""
 
 import ast
-from pathlib import Path
 import subprocess
 import sys
 import textwrap
 import tomllib
+from pathlib import Path
 
 from openpi.adapters.g2.config import PROJECT_ROOT
 
@@ -24,7 +24,7 @@ def test_native_modules_do_not_import_robot_adapters():
             forbidden.extend(
                 (str(path), module)
                 for module in modules
-                if module.startswith(("openpi.adapters", "g2_policy_protocol"))
+                if module.startswith(("openpi.adapters", "g2_policy_protocol", "g2_policy_protocol.processing"))
             )
     assert forbidden == []
 
@@ -37,7 +37,7 @@ def test_native_entrypoints_import_without_g2_dependencies():
 
         class BlockAdapters(importlib.abc.MetaPathFinder):
             def find_spec(self, fullname, path=None, target=None):
-                if fullname.startswith(("openpi.adapters", "g2_policy_protocol")):
+                if fullname.startswith(("openpi.adapters", "g2_policy_protocol", "g2_policy_protocol.processing")):
                     raise AssertionError(f"Native OpenPI tried to import {fullname}")
 
         sys.meta_path.insert(0, BlockAdapters())
