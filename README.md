@@ -38,17 +38,18 @@ The repo has been tested with Ubuntu 22.04, we do not currently support other op
 
 ## Installation
 
-This checkout has no Git submodules. For G2, follow [the G2 setup instructions](scripts/g2/README.md)
-or run `bash scripts/g2/bootstrap.sh`. General OpenPI dependency setup is described below.
+For G2, use [the G2 environment guide](scripts/g2/docs/environment.md) and run `bash scripts/g2/bootstrap.sh`.
+The following setup is for OpenPI without the G2 adapter.
 
-We use [uv](https://docs.astral.sh/uv/) to manage Python dependencies. See the [uv installation instructions](https://docs.astral.sh/uv/getting-started/installation/) to set it up. Once uv is installed, run the following to set up the environment:
+We use [uv](https://docs.astral.sh/uv/) to manage Python dependencies. See the [uv installation instructions](https://docs.astral.sh/uv/getting-started/installation/) to set it up. From the repository root on a CUDA 12 GPU Linux host, install the locked environment:
 
 ```bash
 GIT_LFS_SKIP_SMUDGE=1 uv sync
-GIT_LFS_SKIP_SMUDGE=1 uv pip install -e .
+.venv/bin/python -c 'import openpi, openpi_client; print(openpi.__file__, openpi_client.__file__)'
 ```
 
-NOTE: `GIT_LFS_SKIP_SMUDGE=1` is needed to pull LeRobot as a dependency.
+`uv sync` installs this checkout and its client workspace package in editable mode.
+`GIT_LFS_SKIP_SMUDGE=1` skips downloading large assets from the LeRobot dependency.
 
 **Docker**: As an alternative to uv installation, we provide instructions for installing openpi using Docker. If you encounter issues with your system setup, consider using Docker to simplify installation. See [Docker Setup](docs/docker.md) for more details.
 
