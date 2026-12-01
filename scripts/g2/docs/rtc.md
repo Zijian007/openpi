@@ -4,7 +4,7 @@
 
 This uses the existing Pi05 checkpoint and its saved normalization statistics.
 No training configuration or checkpoint weights change. Both server and client
-must be updated; the opt-in protocol extension is `openpi.rtc.v1`.
+must be updated; RTC is negotiated through `g2.policy.v3` metadata.
 
 ## GPU server
 
@@ -43,7 +43,8 @@ sessions and runs the configured startup mode gate; it skips HAL publishing.
 
 The client snapshots the planned trajectory at the start of observation
 acquisition, including sampler-held knots, fractional interpolation, and any
-active bridge. Prefix knots are absolute EE20 at `start + n / policy_hz`.
+active bridge and any scheduled handover. Prefix knots use the negotiated
+absolute action layout at `observation + first_target_offset_s + n * action_dt`.
 
 The server inserts the prefix as `actions` into the same input transforms used
 for training: G2 input mapping, the configured ActionCodec reference/representation,
@@ -64,15 +65,19 @@ Guidance is capped by `--rtc-guidance`; weight one is not a hard action clamp.
 
 The old absolute `--rtc-horizon` has been removed. Migrate to an explicit soft
 width, e.g. 5; copying an old horizon of 18 into the new parameter would change
-its meaning. The wire fields and `openpi.rtc.v1` protocol are unchanged.
+its meaning. The G2 wire fields remain unchanged.
 
 `INFERENCE_DELAY=0` estimates the delay from the largest of the last five measured
-observation-to-inference latencies, rounded up to policy steps plus one step of
-margin. A positive value is a minimum bound. Guidance adds computation: measure
-latency with RTC enabled. At arrival the actual elapsed delay is computed once,
-and only that many new-chunk steps are discarded. The initial chunk retains its
-prefix until execution begins. If committed actions or the prediction horizon
-expire, inference fails and the runtime applies its existing halt behavior.
+observation-to-inference latencies, minus the first-target offset, rounded up to
+target steps plus one guard row. Targets still in the future need no locked
+prefix. A positive value sets a minimum observation-to-response duration in
+policy steps; the client subtracts the first-target offset when mapping it to
+prefix rows. Guidance adds computation: measure latency with RTC enabled.
+At arrival the client uses actual target times to drop expired rows and retain
+the fractional interpolation phase, including for the first chunk. Future
+chunks wait until their scheduled start while the old trajectory continues or
+holds. An expired committed prefix requests fresh observation/inference; startup
+timeouts and bounded holding still stop a run with no usable responses.
 
 Client `replan_after_steps` independently sets the nominal interval between
 observation starts. With execution_steps 50 and replan_after_steps 13, refill

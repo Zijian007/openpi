@@ -1,6 +1,6 @@
 # Process deployment settings. State/action semantics and model hyperparameters
 # are restored from checkpoint/assets/g2_train_config.yaml.
-checkpoint: /hdd/zijianwang/openpi_runs/mixed_both_spose_abs_apose_dse3_20261104_1434_v01/checkpoints/20000
+checkpoint: /hdd/zijianwang/openpi_runs/mixed2_both_spose_dse3_apose_dse3_20261111_2002_v01/checkpoints/20000
 server:
   host: 0.0.0.0
   port: 8001
