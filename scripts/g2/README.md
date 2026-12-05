@@ -71,6 +71,7 @@ scripts/g2/
 
 | 要做什么 | 入口 |
 |---|---|
+| 用命令行上传到 Google Drive，在 Colab 微调和续训 | [Colab 训练教程](colab.md) |
 | 新服务器配环境、验证安装、解决缺包 | [环境安装](docs/environment.md) |
 | 准备数据、改训练参数、短跑、续训、选臂 | [训练说明](docs/training.md) |
 | 选择权重、启动服务、检查推理 | [部署说明](docs/deployment.md) |
