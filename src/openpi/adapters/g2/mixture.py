@@ -3,14 +3,12 @@
 import json
 from pathlib import Path
 
-import numpy as np
 from g2_policy_protocol.contracts.dataset import validate_dataset_contract
 from g2_policy_protocol.processing.dataset_sources import resolve_sources
-from g2_policy_protocol.processing.fingerprints import (
-    dataset_identity,
-    mixture_fingerprint,
-)
+from g2_policy_protocol.processing.fingerprints import dataset_identity
+from g2_policy_protocol.processing.fingerprints import mixture_fingerprint
 from g2_policy_protocol.processing.mixture import MixtureIndex
+import numpy as np
 
 
 def prepare_mixture(settings, *, base_dir):
@@ -44,8 +42,9 @@ def prepare_mixture(settings, *, base_dir):
             raise ValueError(f"Source {source['name']}: {error}") from error
     seed = settings["training"]["seed"]
     index = MixtureIndex(lengths, [source["weight"] for source in sources], seed)
+    source_specs = [{"name": source["name"], "weight": source["weight"]} for source in sources]
     fingerprint = mixture_fingerprint(
-        sources,
+        source_specs,
         identities,
         settings["policy"],
         settings["experiment"]["arm"],

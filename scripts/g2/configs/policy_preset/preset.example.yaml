@@ -1,0 +1,61 @@
+# Policy Preset 完整字段参考示例（与 local.example.yaml 一致，仅作参考模板）。
+# 新建 preset 时复制为 <name>.yaml，只需保留启用的分支（禁用分支可整段省略）。
+# 完整几何与组合约束见：g2-policy-protocol/docs/policy-config.md
+#
+# 规则速查：
+#   - state：pose / joint 至少启用一支，可同时启用；固定读取实测 state.*。
+#   - action：pose / joint 恰好启用一支；夹爪始终为绝对闭合比例（0 开 ~ 1 闭）。
+#   - delta=false 时 method 和 reference.{source,scope} 均为 null；delta=true 时必须填写。
+
+state:
+  joint:
+    enabled: false             # true | false
+    delta: false               # true | false；joint 仅支持 method: component
+    method: null               # null | component
+    reference:
+      source: null             # null | state | action
+      scope: null              # null | chunk | step（相对 state 需要 history_steps > 1）
+  pose:
+    enabled: true              # true | false
+    coordinates:
+      parent_frame: arm_base_link  # base_link | arm_base_link（后者需要数据集含 state.arm_base）
+      ee_frame: flange             # flange | 已标定的命名 TCP
+      rotation: rot6d              # rot6d | quaternion（xyzw）| axis_angle
+      flange_to_tcp: null          # null | { left: 4x4, right: 4x4 }（ee_frame 非 flange 时必填）
+    delta: false               # true | false
+    method: null               # null | component | se3（inv(T_ref) @ T，仅 pose）
+    reference:
+      source: null             # null | state（当前实测）| action（当前指令）
+      scope: null              # null | chunk（统一相对参考）| step（逐帧递推）
+
+action:
+  joint:
+    enabled: false             # true | false（与 action.pose 二选一）
+    quantity: position         # 仅支持 position
+    source: action             # action（学 action.* 指令）| state（学 state.* 实测）
+    delta: false               # true | false
+    method: null               # null | component
+    reference:
+      source: null             # null | state | action
+      scope: null              # null | chunk | step
+  pose:
+    enabled: true              # true | false（与 action.joint 二选一）
+    quantity: pose             # 仅支持 pose
+    source: action             # action（学 action.* 指令）| state（学 state.* 实测）
+    coordinates:
+      parent_frame: arm_base_link  # base_link | arm_base_link
+      ee_frame: flange             # flange | 已标定的命名 TCP
+      rotation: rot6d              # rot6d | quaternion | axis_angle
+      flange_to_tcp: null          # null | { left: 4x4, right: 4x4 }
+    delta: true                # true | false
+    method: se3                # null | component | se3
+    reference:
+      source: state            # null | state | action
+      scope: chunk             # null | chunk | step
+
+timing:
+  sample_hz: 30.0              # 正数；采样时间网格频率（Hz），低维插值、图像取近邻
+  history_steps: 1             # 正整数；历史输入帧数（ACT 仅支持 1；state 相对自身需 >= 2）
+  action_horizon: 50           # 正整数；每次预测步数 H（LeRobot 映射为 chunk_size）
+  target_offset_steps: 0       # 非负整数；首目标相对当前时刻的偏移步数
+  stride_steps: 1              # 正整数；相邻目标间隔（单位：1 / sample_hz 秒）

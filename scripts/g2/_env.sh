@@ -33,5 +33,5 @@ g2_openpi_run_train() {
   fi
   # train_pipeline.sh sets its editable YAML path; explicit CLI arguments take precedence.
   exec .venv/bin/python scripts/g2/train/train_pipeline.py \
-    --config "${G2_TRAIN_CONFIG:-scripts/g2/configs/train.yaml}" "$@"
+    --config "${G2_TRAIN_CONFIG:-scripts/g2/configs/train/default.yaml}" "$@"
 }

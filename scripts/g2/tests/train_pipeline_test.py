@@ -199,7 +199,7 @@ def test_shell_training_entries_forward_selected_yaml_and_overrides(
     entry.parent.mkdir(parents=True)
     script = (g2_config.PROJECT_ROOT / "scripts/g2/train" / launcher).read_text()
     selection = re.search(r'^G2_TRAIN_CONFIG="([^"]+)"', script, re.MULTILINE)
-    default_config = selection.group(1) if selection else "scripts/g2/configs/train.yaml"
+    default_config = selection.group(1) if selection else "scripts/g2/configs/train/default.yaml"
     if script_config is not None:
         script = script.replace(f'G2_TRAIN_CONFIG="{default_config}"', f'G2_TRAIN_CONFIG="{script_config}"')
     entry.write_text(script)
@@ -601,7 +601,8 @@ def test_worker_output_is_written_to_run_log(tmp_path, capsys):
     log = tmp_path / "train.log"
     _run_command(["-c", "import sys; print('training output'); print('training error', file=sys.stderr)"], log_path=log)
     contents = log.read_text()
-    assert "training output" in contents and "training error" in contents
+    assert "training output" in contents
+    assert "training error" in contents
     assert "training output" in capsys.readouterr().out
 
 
@@ -647,7 +648,8 @@ def test_interactive_worker_keeps_tqdm_and_terminal_size_while_logging(tmp_path,
         os.close(slave)
     contents = log.read_bytes()
     assert contents == output.getvalue()
-    assert b"\r" in contents and b"100%" in contents
+    assert b"\r" in contents
+    assert b"100%" in contents
     assert b"terminal worker complete" in contents
     assert b"Progress on:" not in contents
 

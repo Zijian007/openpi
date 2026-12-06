@@ -1,0 +1,31 @@
+# 臂基座系 (arm_base_link) + 绝对状态位姿 + 动作 SE(3) 增量（需要数据集含 state.arm_base）。
+state:
+  joint: { enabled: false }
+  pose:
+    enabled: true
+    coordinates:
+      parent_frame: arm_base_link
+      ee_frame: flange
+      rotation: rot6d
+    delta: false
+action:
+  joint: { enabled: false }
+  pose:
+    enabled: true
+    quantity: pose
+    source: action
+    coordinates:
+      parent_frame: arm_base_link
+      ee_frame: flange
+      rotation: rot6d
+    delta: true
+    method: se3
+    reference:
+      source: state
+      scope: chunk
+timing:
+  sample_hz: 30.0
+  history_steps: 1
+  action_horizon: 50
+  target_offset_steps: 0
+  stride_steps: 1

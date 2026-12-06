@@ -247,3 +247,4 @@ cython_debug/
 
 
 runs
+scripts/g2/configs/local.yaml

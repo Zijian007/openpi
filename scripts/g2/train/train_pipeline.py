@@ -5,23 +5,24 @@ from __future__ import annotations
 
 import argparse
 import codecs
+from contextlib import ExitStack
 import datetime as dt
 import errno
 import json
 import os
+from pathlib import Path
 import pty
 import re
 import signal
+from string import Formatter
 import subprocess
 import sys
 import tempfile
 import termios
-from contextlib import ExitStack
-from pathlib import Path
-from string import Formatter
 from zoneinfo import ZoneInfo
 
 import yaml
+
 from openpi.adapters.g2 import config as g2_config
 from openpi.adapters.g2.training_config import to_native
 from openpi.adapters.g2.wandb_logging import install as install_g2_wandb
@@ -99,6 +100,8 @@ def _parse_argv(argv: list[str]):
     parser.add_argument(
         "--config", type=Path, default=g2_config.DEFAULT_CONFIG, help="YAML file; paths are relative to repo root"
     )
+    parser.add_argument("--local-config", type=Path, help="machine-local environment YAML (default: configs/local.yaml)")
+    parser.add_argument("--no-local", action="store_true", help="ignore scripts/g2/configs/local.yaml")
     parser.add_argument("--smoke", action=argparse.BooleanOptionalAction, help="short run; preserves all module modes")
     parser.add_argument("--run", type=Path, help="resume a run using its saved configuration")
     parser.add_argument("--arm", choices=("both", "left", "right"))
@@ -140,10 +143,11 @@ def _parse_argv(argv: list[str]):
     return parser.parse_args(argv), extra_args
 
 
-def _resolve(args):
+def _resolve_with_layers(args):
     overrides = vars(args).copy()
     if "arm" not in overrides and "ARM" in os.environ:
         overrides["arm"] = os.environ["ARM"]
+    layers: dict[str, str | None] = {}
     if hasattr(args, "run"):
         from openpi.adapters.g2.resume import latest_checkpoint
 
@@ -154,8 +158,18 @@ def _resolve(args):
         settings = g2_config.normalize_settings(g2_config.read_yaml(snapshot)["settings"])
         overrides.update(resume=True, exp_name=run.name, checkpoint_base_dir=str(run.parent))
         args.config = snapshot
+        layers = {"checkpoint_snapshot": str(snapshot)}
     else:
-        settings = g2_config.load_settings(args.config)
+        if getattr(args, "no_local", False) and hasattr(args, "local_config"):
+            raise ValueError("Cannot combine --no-local with --local-config")
+        if getattr(args, "no_local", False):
+            settings, layers = g2_config.load_settings_with_layers(args.config, local_config=None)
+        elif hasattr(args, "local_config"):
+            settings, layers = g2_config.load_settings_with_layers(
+                args.config, local_config=resolve_under_project(str(args.local_config))
+            )
+        else:
+            settings, layers = g2_config.load_settings_with_layers(args.config)
     settings["runtime"]["mem_fraction"] = float(
         os.environ.get("XLA_PYTHON_CLIENT_MEM_FRACTION", settings["runtime"]["mem_fraction"])
     )
@@ -171,6 +185,11 @@ def _resolve(args):
     if "://" not in settings["model"]["params_path"]:
         settings["model"]["params_path"] = str(resolve_under_project(settings["model"]["params_path"]))
     settings["experiment"]["name"] = _resolve_experiment_name(settings, args.config)
+    return settings, layers
+
+
+def _resolve(args):
+    settings, _ = _resolve_with_layers(args)
     return settings
 
 
@@ -324,7 +343,7 @@ def main(argv: list[str] | None = None) -> None:
     if hasattr(args, "stage"):
         _run_stage(args.stage, args.resolved_config)
         return
-    settings = _resolve(args)
+    settings, layers = _resolve_with_layers(args)
     g2_config.validate_extra_args(extra_args)
     _setup_runtime(settings)
     if "sources" in settings["data"]:
@@ -376,6 +395,11 @@ def main(argv: list[str] | None = None) -> None:
         )
         print("Normalization: checkpoint assets (normalization.mode only applies to new training)")
     print(f"YAML: {args.config.resolve()}\nTrainConfig: {name}\nRun: {run_dir}\nCheckpoint: {ckpt_dir}")
+    active_layers = [(key, value) for key, value in layers.items() if value]
+    if active_layers:
+        print("Config layers:")
+        for key, value in active_layers:
+            print(f"  {key}: {value}")
     print(f"Norm stats: {norm_path} (skip={skip_norm})")
     visible = os.environ["CUDA_VISIBLE_DEVICES"]
     gpu_count = len([gpu for gpu in visible.split(",") if gpu.strip() and gpu.strip() != "-1"])

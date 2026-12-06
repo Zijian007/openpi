@@ -1,0 +1,18 @@
+# UMI 导出数据训练配置（对应 umi-export.sh 默认导出的 LeRobot v2.1 格式）。
+# 单手 UMI 请将 arm 改为 left/right，并仅保留对应腕部相机。
+
+experiment:
+  name: auto
+  arm: both
+
+data:
+  root: /home/zijianwang/umi_data_collection/exports
+  repo_id: test_basket
+  cameras: [hand_left_color, hand_right_color]
+  image_size: [224, 224]
+
+policy:
+  preset: umi_se3
+
+model:
+  finetuning: vlm_lora

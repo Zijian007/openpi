@@ -1,0 +1,21 @@
+# Layer3 35 源双臂全参微调（单帧历史 + 绝对 state + action SE3 增量）。
+# 本机路径与 GPU 请配置在 scripts/g2/configs/local.yaml；续训请用 --run runs/<实验名>。
+
+experiment:
+  name: auto
+  arm: both
+
+data:
+  dataset: layer3_mixed
+
+policy:
+  preset: pose_arm_base_se3
+
+model:
+  finetuning: full
+
+training:
+  batch_size: 64
+  steps: 20000
+  save_interval: 1000
+  keep_period: 2000

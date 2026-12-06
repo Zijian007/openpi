@@ -1,3 +1,4 @@
+import copy
 import importlib.util
 import json
 import pickle
@@ -100,17 +101,34 @@ def test_auto_weights_preserve_natural_mixture_and_snapshot(tmp_path):
 
 
 def test_fingerprint_changes_with_metadata(tmp_path):
+    import os
+    import shutil
+
     settings = settings_for(tmp_path)
     previous = settings["mixture"]["fingerprint"]
-    info = tmp_path / "b/meta/info.json"
+
+    # Touching mtime or relocating data.root must not invalidate the fingerprint.
+    os.utime(tmp_path / "b/meta/info.json", (1_700_000_000, 1_700_000_000))
+    prepare_mixture(settings, base_dir=tmp_path)
+    assert settings["mixture"]["fingerprint"] == previous
+
+    relocated = tmp_path / "other_disk"
+    for name in ("a", "b"):
+        shutil.copytree(tmp_path / name, relocated / name)
+    settings["data"]["root"] = str(relocated)
+    prepare_mixture(settings, base_dir=relocated)
+    assert settings["mixture"]["fingerprint"] == previous
+
+    # Editing metadata content still invalidates the fingerprint.
+    info = relocated / "b/meta/info.json"
     value = json.loads(info.read_text())
     value["note"] = "changed source"
     info.write_text(json.dumps(value))
-    prepare_mixture(settings, base_dir=tmp_path)
+    prepare_mixture(settings, base_dir=relocated)
     assert settings["mixture"]["fingerprint"] != previous
 
 
-def test_multi_source_resume_uses_saved_asset_and_checks_identity(tmp_path):
+def test_multi_source_resume_uses_saved_asset_and_checks_identity(tmp_path, capsys):
     settings = settings_for(tmp_path)
     checkpoint = tmp_path / "checkpoints/1000"
     for name in ("params", "train_state", "assets"):
@@ -132,9 +150,31 @@ def test_multi_source_resume_uses_saved_asset_and_checks_identity(tmp_path):
     resolved, _, selected, _ = resolve_resume(settings, (), checkpoint.parent)
     assert selected == checkpoint
     assert g2_config.asset_id(resolved) == settings["mixture"]["asset_id"]
-    settings["mixture"]["fingerprint"] = "changed"
-    with pytest.raises(ValueError, match="mixture fingerprint"):
-        resolve_resume(settings, (), checkpoint.parent)
+    assert capsys.readouterr().err == ""
+
+    # Older checkpoints with a legacy fingerprint/asset_id still resume cleanly.
+    recomputed = copy.deepcopy(settings)
+    recomputed["mixture"]["fingerprint"] = "new_portable_fingerprint"
+    recomputed["mixture"]["asset_id"] = "mix-newportable1"
+    resolved_legacy, _, _, _ = resolve_resume(recomputed, (), checkpoint.parent)
+    assert g2_config.asset_id(resolved_legacy) == settings["mixture"]["asset_id"]
+    assert capsys.readouterr().err == ""
+
+    # Episode drift within the same sources list warns, keeps checkpoint asset_id, and adopts current disk plan.
+    drifted = copy.deepcopy(settings)
+    drifted["mixture"]["lengths"][0] = [4]
+    drifted["mixture"]["plan"][0] = [1]
+    resolved_drifted, _, _, _ = resolve_resume(drifted, (), checkpoint.parent)
+    assert g2_config.asset_id(resolved_drifted) == settings["mixture"]["asset_id"]
+    assert resolved_drifted["mixture"]["lengths"] == drifted["mixture"]["lengths"]
+    assert resolved_drifted["mixture"]["plan"] == drifted["mixture"]["plan"]
+    assert "WARNING: Multi-source dataset lengths changed" in capsys.readouterr().err
+
+    # Changing data.sources (e.g., weight or source list) is still rejected.
+    changed_sources = copy.deepcopy(settings)
+    changed_sources["data"]["sources"][0]["weight"] = 5
+    with pytest.raises(ValueError, match="data settings"):
+        resolve_resume(changed_sources, (), checkpoint.parent)
 
 
 def test_multi_source_dry_run_reports_realized_proportions(tmp_path, capsys):

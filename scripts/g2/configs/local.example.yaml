@@ -1,0 +1,22 @@
+# 本机环境覆盖（复制为同目录 local.yaml 后按需修改；local.yaml 已加入 .gitignore）。
+# 合并优先级：train/default.yaml < local.yaml < 实验 YAML < CLI。
+# 仅允许设置机器路径、GPU、worker 与默认 W&B 项目，不放实验超参。
+
+runtime:
+  gpus: [0]
+  fsdp_devices: 1
+  mem_fraction: 0.9
+
+data:
+  root: ./data
+
+checkpoints:
+  base_dir: ./runs
+  assets_dir: ./.cache/g2/norm
+
+training:
+  num_workers: 4
+
+logging:
+  wandb:
+    project: G2_openpi

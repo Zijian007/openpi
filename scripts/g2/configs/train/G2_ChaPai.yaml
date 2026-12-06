@@ -1,0 +1,28 @@
+# ChaPai 右臂实验（等权重混合 + 视觉 LoRA r=32 + 冻结语言 + 动作专家全参）。
+
+experiment:
+  name: Chapai_layer3_right
+  arm: right
+
+data:
+  image_size: [224, 224]
+  sources:
+    - path: vr/20261022_layer3_right_ChaPai/lerobot_v21
+      weight: 1
+    - path: vr/20261030_layer3_right_ChaPai/lerobot_v21
+      weight: 1
+
+policy:
+  preset: pose_base_comp
+
+model:
+  finetuning:
+    preset: vlm_lora
+    vision:
+      lora: { rank: 32 }
+    language:
+      mode: frozen
+
+training:
+  steps: 80000
+  save_interval: 4000

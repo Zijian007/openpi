@@ -1,0 +1,56 @@
+# OpenPI G2 默认训练基座；实验 YAML 只需写差异字段。
+# 合并优先级：train/default.yaml < local.yaml < 实验 YAML < CLI。
+
+experiment:
+  name: g2_experiment
+  arm: right
+
+data:
+  root: ./data
+  repo_id: vr/Sing_TeaPi/lerobot_v21
+  cameras: null
+  normalization:
+    mode: auto
+    max_frames: null
+
+policy:
+  preset: pose_base_comp
+
+model:
+  type: pi05
+  pretrained_path: gs://openpi-assets/checkpoints/pi05_base/params
+  discrete_state_input: true
+  # 简写：full | vlm_lora | llm_lora | action_only | low_mem，或三模块展开覆写。
+  finetuning: vlm_lora
+
+training:
+  batch_size: 8
+  steps: 50000
+  seed: 42
+  num_workers: 4
+  smoke: false
+  lr_schedule:
+    peak_lr: 2.5e-05
+    warmup_steps: 1000
+    decay_steps: null
+    decay_lr: 2.5e-06
+  save_interval: 5000
+  keep_period: 5000
+  log_interval: 50
+
+# === 低频运维默认（日常在 local.yaml 或 CLI 覆写）===
+runtime:
+  gpus: [0]
+  fsdp_devices: 1
+  mem_fraction: 0.9
+
+checkpoints:
+  base_dir: ./runs
+  assets_dir: ./.cache/g2/norm
+  resume: false
+  overwrite: false
+
+logging:
+  wandb:
+    mode: auto
+    project: G2_openpi

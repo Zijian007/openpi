@@ -1,0 +1,36 @@
+# 臂基座系 (arm_base_link) + 状态/动作双 SE(3) 相对增量 + 2 帧历史。
+# 若希望动作学习机械臂实测轨迹，在实验 YAML 中覆写 action: { pose: { source: state } }。
+state:
+  joint: { enabled: false }
+  pose:
+    enabled: true
+    coordinates:
+      parent_frame: arm_base_link
+      ee_frame: flange
+      rotation: rot6d
+    delta: true
+    method: se3
+    reference:
+      source: state
+      scope: chunk
+action:
+  joint: { enabled: false }
+  pose:
+    enabled: true
+    quantity: pose
+    source: action
+    coordinates:
+      parent_frame: arm_base_link
+      ee_frame: flange
+      rotation: rot6d
+    delta: true
+    method: se3
+    reference:
+      source: state
+      scope: chunk
+timing:
+  sample_hz: 30.0
+  history_steps: 2
+  action_horizon: 50
+  target_offset_steps: 0
+  stride_steps: 1

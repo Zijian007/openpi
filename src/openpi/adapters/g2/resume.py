@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import sys
 
 from openpi.adapters.g2 import config as g2_config
 
@@ -28,6 +29,31 @@ def latest_checkpoint(checkpoint_dir: Path) -> Path:
     )
 
 
+def _mixture_structure(mixture: dict | None) -> dict | None:
+    if mixture is None:
+        return None
+    return {key: mixture.get(key) for key in ("lengths", "plan", "proportions")}
+
+
+def _warn_mixture_drift(old_settings: dict, current_settings: dict) -> None:
+    old_lengths = old_settings["mixture"]["lengths"]
+    current_lengths = current_settings["mixture"]["lengths"]
+    sources = current_settings["data"].get("sources", [])
+    changes = []
+    for index, (old_eps, cur_eps) in enumerate(zip(old_lengths, current_lengths, strict=True)):
+        if old_eps != cur_eps:
+            name = sources[index].get("name", sources[index]["path"]) if index < len(sources) else f"source[{index}]"
+            changes.append(
+                f"{name}: episodes {len(old_eps)}->{len(cur_eps)}, samples {sum(old_eps)}->{sum(cur_eps)}"
+            )
+    detail = "; ".join(changes) if changes else "repeat plan/proportions changed"
+    print(
+        f"WARNING: Multi-source dataset lengths changed since checkpoint ({detail}); "
+        "continuing resume with checkpoint norm_stats and current disk episode plan.",
+        file=sys.stderr,
+    )
+
+
 def resolve_resume(settings, extra_args, checkpoint_dir: Path):
     checkpoint = latest_checkpoint(checkpoint_dir)
 
@@ -44,8 +70,6 @@ def resolve_resume(settings, extra_args, checkpoint_dir: Path):
         differences.append("model settings")
     if old["data"] != comparable["data"]:
         differences.append("data settings")
-    if old.get("mixture") != comparable.get("mixture"):
-        differences.append("mixture fingerprint")
     if (
         g2_config.policy_semantics(old) != g2_config.policy_semantics(comparable)
         or old["experiment"]["arm"] != comparable["experiment"]["arm"]
@@ -81,6 +105,13 @@ def resolve_resume(settings, extra_args, checkpoint_dir: Path):
     if not norm_path.is_file():
         raise FileNotFoundError(f"Resume requires checkpoint normalization stats: {norm_path}")
     resolved = copy.deepcopy(old)
+    if "mixture" in old and "mixture" in comparable:
+        if _mixture_structure(old["mixture"]) != _mixture_structure(comparable["mixture"]):
+            _warn_mixture_drift(old, comparable)
+        resolved["mixture"] = {
+            **copy.deepcopy(comparable["mixture"]),
+            "asset_id": old["mixture"]["asset_id"],
+        }
     resolved["training"].update({key: settings["training"][key] for key in RUN_FIELDS})
     resolved["training"]["decay_steps"] = decay_steps
     resolved["runtime"] = copy.deepcopy(comparable["runtime"])

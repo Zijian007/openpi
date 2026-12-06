@@ -1,0 +1,15 @@
+# Sing_TeaPi 单数据源右臂微调（续训请用 --run runs/Sing_TeaPi）。
+
+experiment:
+  name: Sing_TeaPi
+  arm: right
+
+data:
+  repo_id: vr/Sing_TeaPi/lerobot_v21
+  normalization: { mode: force }
+
+policy:
+  preset: pose_base_comp
+
+model:
+  finetuning: vlm_lora

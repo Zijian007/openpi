@@ -1,0 +1,20 @@
+# ChaPai 右臂全参微调（arm_base_link + SE3 增量）。
+
+experiment:
+  name: auto
+  arm: right
+
+data:
+  dataset: chapai
+
+policy:
+  preset: pose_arm_base_se3
+
+model:
+  finetuning: full
+
+training:
+  batch_size: 64
+  steps: 20000
+  save_interval: 500
+  keep_period: 500

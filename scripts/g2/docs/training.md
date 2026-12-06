@@ -2,17 +2,18 @@
 
 [返回入口](../README.md) · [Policy 配置](policy.md) · [字段速查](../../../../g2-policy-protocol/docs/policy-config.md)
 
-从仓库根目录运行。默认读 [`configs/train.yaml`](../configs/train.yaml)。
+从仓库根目录运行。默认基座为 [`configs/train/default.yaml`](../configs/train/default.yaml)，本机路径与 GPU 可放在 gitignored 的 `configs/local.yaml`（参考 [`configs/local.example.yaml`](../configs/local.example.yaml)）。
 新服务器先完成[环境安装与验证](environment.md)，包括协议包和本地项目安装。
 
 ## 最短路径
 
 ```bash
 bash scripts/g2/bootstrap.sh --download-base
-# 编辑 configs/train.yaml：data.root / data.repo_id / experiment.name / runtime.gpus
-.venv/bin/python scripts/g2/train/train_pipeline.py --dry-run
-bash scripts/g2/train/train_smoke.sh
-bash scripts/g2/train/train_pipeline.sh
+cp scripts/g2/configs/local.example.yaml scripts/g2/configs/local.yaml
+# 编辑 local.yaml 填入本机 data.root / checkpoints.base_dir / runtime.gpus
+.venv/bin/python scripts/g2/train/train_pipeline.py --config scripts/g2/configs/train/mixed2.yaml --dry-run
+bash scripts/g2/train/train_smoke.sh --config scripts/g2/configs/train/mixed2.yaml
+bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/mixed2.yaml
 ```
 
 每次实验放在 `runs/<experiment.name>/`，相对路径以仓库根目录为准：
@@ -49,13 +50,16 @@ rsync -avP .../recorded/vr/lerobot_v21/ ~/openpi/data/<data.repo_id>/
 
 ## 改配置
 
-### 多数据集
+### 多数据集与预设目录
 
-示例：[`configs/multi_dataset.yaml`](../configs/multi_dataset.yaml)，继承默认训练设置，只需修改路径、实验名和 GPU。每个 `data.sources[].path` 指向一份 v2.1 数据集；相对路径基于 `data.root`，默认 `./data`。不能同时写 `data.repo_id`；多源时拒绝 CLI 的 `--repo-id/--data-root`。
+- **数据集清单**：放在 `scripts/g2/configs/datasets/<name>.yaml`（如 `layer3_mixed.yaml`、`chapai.yaml`），实验 YAML 只需写 `data: { dataset: layer3_mixed }`，也可在同级覆写 `cameras` 或 `root`。也可直接内联 `data.sources`（示例：[`configs/train/multi_dataset.yaml`](../configs/train/multi_dataset.yaml)）。
+- **Policy 预设**：放在 `scripts/g2/configs/policy_preset/<name>.yaml`（`pose_base_comp`、`pose_arm_base_se3`、`pose_arm_base_rel_se3`、`umi_se3`、`joint_abs`、`joint_delta`），实验 YAML 通过 `policy: { preset: <name> }` 引用并可在同级覆写局部字段（如 `action: { pose: { source: state } }`）。
+- **Finetuning 简写**：支持 `full`、`vlm_lora`、`llm_lora`、`action_only`、`low_mem`，或 `{ preset: vlm_lora, vision: { lora: { rank: 32 } } }` 局部覆写。
+- **本机环境**：`configs/local.yaml`（gitignored）存放 `data.root`、`checkpoints.base_dir/assets_dir`、`runtime`、`training.num_workers` 与 `logging.wandb.project`。合并优先级：**`train/default.yaml` < `local.yaml` < 实验 YAML < CLI**；可用 `--no-local` 或 `G2_LOCAL_CONFIG=""` 临时跳过。
 
 ```bash
-bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/multi_dataset.yaml --dry-run
-bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/multi_dataset.yaml --smoke
+bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/multi_dataset.yaml --dry-run
+bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/multi_dataset.yaml --smoke
 ```
 
 多源 dry-run 读取本地元数据和文件信息，打印每个源的实际采样占比，不解码视频。全部不写 `weight`，或全部写 `weight: auto` 时自然混合；全部填写数字时按完整 episode 重复近似加权。`auto` 不能和数字权重混用。`data.image_size` 可省略，填写时 Pi05 仅接受 `[224, 224]`。
@@ -91,7 +95,7 @@ bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/my_experiment.yaml
 bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/my_experiment.yaml --batch-size 2
 ```
 
-合并顺序：`configs/train.yaml` → 自定义 YAML → CLI。`--` 之后只接受 optimizer/EMA，例如 `-- --optimizer.clip-gradient-norm=0.5`。
+合并顺序：`configs/train/default.yaml` → `configs/local.yaml` → 实验 YAML → CLI。`--` 之后只接受 optimizer/EMA，例如 `-- --optimizer.clip-gradient-norm=0.5`。
 
 ### 自动实验名称
 

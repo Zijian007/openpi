@@ -10,25 +10,33 @@ import dataclasses
 import hashlib
 import json
 import math
-import re
+import os
 from pathlib import Path
+import re
 from typing import Any
 
-import yaml
 from g2_policy_protocol import protocol
 from g2_policy_protocol.contracts import policy as policy_config
 from g2_policy_protocol.contracts.dataset import action_label_column
-from g2_policy_protocol.processing.dataset_sources import image_size, resolve_sources
+from g2_policy_protocol.processing.dataset_sources import image_size
+from g2_policy_protocol.processing.dataset_sources import resolve_sources
 from g2_policy_protocol.processing.encoding import action_dimensions
+import yaml
 
 from openpi.adapters.g2 import training_config as training_schema
 from openpi.adapters.g2.pi05_inputs import FLAT_HISTORY
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 CONFIG_DIR = PROJECT_ROOT / "scripts/g2/configs"
-DEFAULT_CONFIG = CONFIG_DIR / "train.yaml"
-DEFAULT_DEPLOY_CONFIG = CONFIG_DIR / "deploy.yaml"
+TRAIN_CONFIG_DIR = CONFIG_DIR / "train"
+DEPLOY_CONFIG_DIR = CONFIG_DIR / "deploy"
+DATASETS_DIR = CONFIG_DIR / "datasets"
+POLICY_PRESET_DIR = CONFIG_DIR / "policy_preset"
+LOCAL_CONFIG = CONFIG_DIR / "local.yaml"
+DEFAULT_CONFIG = TRAIN_CONFIG_DIR / "default.yaml"
+DEFAULT_DEPLOY_CONFIG = DEPLOY_CONFIG_DIR / "g2_pi05.yaml"
 CHECKPOINT_CONFIG = "g2_train_config.yaml"
+_AUTO_LOCAL = object()
 MODEL_CONFIG_NAMES = {
     ("lora", "lora"): "pi05_g2_vr_low_mem",
     ("lora", "full"): "pi05_g2_vr_vlm_lora_action_full",
@@ -181,8 +189,146 @@ def public_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return training_schema.openpi_snapshot(settings)
 
 
-def load_settings(path: Path = DEFAULT_CONFIG) -> dict[str, Any]:
-    raw = training_schema.complete_finetuning(training_schema.to_native(read_yaml(DEFAULT_CONFIG)))
+def _resolve_preset_path(ref: str, *, directory: Path, config_dir: Path, kind: str) -> Path:
+    if not isinstance(ref, str) or not ref.strip():
+        raise ValueError(f"{kind} preset must be a nonempty name or YAML path")
+    ref = ref.strip()
+    is_path = "/" in ref or "\\" in ref or ref.endswith((".yaml", ".yml"))
+    if is_path:
+        candidate = Path(ref).expanduser()
+        if candidate.is_absolute():
+            candidates = [candidate]
+        else:
+            candidates = [(config_dir / candidate).resolve(), (PROJECT_ROOT / candidate).resolve()]
+        for path in candidates:
+            if path.is_file():
+                return path
+        raise FileNotFoundError(f"{kind} preset file not found: {ref!r}")
+    path = (directory / f"{ref}.yaml").resolve()
+    if path.is_file():
+        return path
+    available = (
+        sorted(item.stem for item in directory.glob("*.yaml") if not item.name.endswith(".example.yaml"))
+        if directory.is_dir()
+        else []
+    )
+    raise FileNotFoundError(f"Unknown {kind} preset {ref!r}; available in {directory}: {available}")
+
+
+def resolve_dataset_preset(
+    data: dict[str, Any],
+    *,
+    datasets_dir: Path = DATASETS_DIR,
+    config_dir: Path = CONFIG_DIR,
+) -> tuple[dict[str, Any], Path | None]:
+    if not isinstance(data, dict) or "dataset" not in data:
+        return data, None
+    if "repo_id" in data or "sources" in data:
+        raise ValueError("data.dataset cannot be combined with data.repo_id or data.sources")
+    preset_path = _resolve_preset_path(
+        data["dataset"], directory=datasets_dir, config_dir=config_dir, kind="dataset"
+    )
+    preset = read_yaml(preset_path)
+    unknown = set(preset) - training_schema.DATASET_PRESET_FIELDS
+    if unknown:
+        raise ValueError(f"Unknown dataset preset field in {preset_path}: {min(unknown)}")
+    if ("sources" in preset) == ("repo_id" in preset):
+        raise ValueError(f"Dataset preset {preset_path} must define exactly one of 'sources' or 'repo_id'")
+    merged = copy.deepcopy(preset)
+    for key, value in data.items():
+        if key != "dataset":
+            merged[key] = copy.deepcopy(value)
+    return merged, preset_path
+
+
+def _resolve_local_config_path(local_config: Any = _AUTO_LOCAL) -> Path | None:
+    if local_config is None:
+        return None
+    if local_config is _AUTO_LOCAL:
+        if "G2_LOCAL_CONFIG" in os.environ:
+            configured = os.environ["G2_LOCAL_CONFIG"].strip()
+            if not configured:
+                return None
+            candidate = Path(configured).expanduser()
+            path = candidate.resolve() if candidate.is_absolute() else (PROJECT_ROOT / candidate).resolve()
+            if not path.is_file():
+                raise FileNotFoundError(f"G2_LOCAL_CONFIG file not found: {path}")
+            return path
+        return LOCAL_CONFIG.resolve() if LOCAL_CONFIG.is_file() else None
+    candidate = Path(local_config).expanduser()
+    path = candidate.resolve() if candidate.is_absolute() else (PROJECT_ROOT / candidate).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Local config file not found: {path}")
+    return path
+
+
+def _expand_authoring_yaml(
+    source: dict[str, Any],
+    *,
+    config_dir: Path,
+    datasets_dir: Path = DATASETS_DIR,
+    policy_preset_dir: Path = POLICY_PRESET_DIR,
+) -> tuple[dict[str, Any], Path | None, Path | None, bool, bool]:
+    expanded = copy.deepcopy(source)
+    dataset_path = None
+    policy_preset_path = None
+    policy_replaced = False
+    finetuning_replaced = False
+    if isinstance(expanded.get("data"), dict) and "dataset" in expanded["data"]:
+        expanded["data"], dataset_path = resolve_dataset_preset(
+            expanded["data"], datasets_dir=datasets_dir, config_dir=config_dir
+        )
+    if isinstance(expanded.get("policy"), dict) and "preset" in expanded["policy"]:
+        def _load_policy_preset(ref: str) -> tuple[dict[str, Any], Path]:
+            preset_path = _resolve_preset_path(
+                ref, directory=policy_preset_dir, config_dir=config_dir, kind="policy"
+            )
+            return read_yaml(preset_path), preset_path
+
+        expanded["policy"], policy_preset_path = training_schema.expand_policy(
+            expanded["policy"], preset_loader=_load_policy_preset
+        )
+        policy_replaced = True
+    finetuning = expanded.get("finetuning")
+    if finetuning is None and isinstance(expanded.get("model"), dict):
+        finetuning = expanded["model"].get("finetuning")
+    if isinstance(finetuning, str) or (isinstance(finetuning, dict) and "preset" in finetuning):
+        finetuning_replaced = True
+    return expanded, dataset_path, policy_preset_path, policy_replaced, finetuning_replaced
+
+
+def _apply_experiment_overrides(
+    raw: dict[str, Any],
+    override: dict[str, Any],
+    *,
+    policy_replaced: bool,
+    finetuning_replaced: bool,
+) -> None:
+    remaining = copy.deepcopy(override)
+    if "data" in remaining:
+        override_data = remaining["data"]
+        if "sources" in override_data or "repo_id" in override_data:
+            raw["data"].pop("repo_id" if "sources" in override_data else "sources", None)
+            raw["data"].update(override_data)
+            remaining.pop("data")
+        elif "image_size" in override_data:
+            raw["data"]["image_size"] = override_data["image_size"]
+    if policy_replaced and "policy" in remaining:
+        raw["policy"] = remaining.pop("policy")
+    if finetuning_replaced and "finetuning" in remaining:
+        raw["finetuning"] = remaining.pop("finetuning")
+    policy_config.merge(raw, remaining)
+
+
+def load_settings_with_layers(
+    path: Path = DEFAULT_CONFIG,
+    *,
+    local_config: Any = _AUTO_LOCAL,
+) -> tuple[dict[str, Any], dict[str, str | None]]:
+    default_yaml, default_dataset, default_policy_preset, _, _ = _expand_authoring_yaml(
+        read_yaml(DEFAULT_CONFIG), config_dir=DEFAULT_CONFIG.parent
+    )
+    raw = training_schema.complete_finetuning(training_schema.to_native(default_yaml))
     # Calibration stays in the resolved contract, so experiment YAML can select frames only.
     for group in ("state", "action"):
         coordinates = copy.deepcopy(policy_config.COORDINATES)
@@ -190,24 +336,50 @@ def load_settings(path: Path = DEFAULT_CONFIG) -> dict[str, Any]:
             coordinates, raw["policy"][group]["pose"]["coordinates"], f"policy.{group}.pose.coordinates"
         )
         raw["policy"][group]["pose"]["coordinates"] = coordinates
-    if path.resolve() != DEFAULT_CONFIG.resolve():
-        # Translate explicit overrides before merging with the template defaults.
-        override = training_schema.experiment_to_native(read_yaml(path))
-        if "sources" in override.get("data", {}):
-            # Replace the dataset selection; keep the other template defaults.
-            raw["data"].pop("repo_id", None)
-            raw["data"]["root"] = override["data"].get("root", "./data")
-            raw["data"].update(copy.deepcopy(override["data"]))
-            override = copy.deepcopy(override)
-            override.pop("data")
-        elif "image_size" in override.get("data", {}):
-            raw["data"]["image_size"] = override["data"]["image_size"]
-        policy_config.merge(raw, override)
+    raw["model"]["input_layout"] = FLAT_HISTORY
+
+    layers: dict[str, str | None] = {
+        "default": str(DEFAULT_CONFIG.resolve()),
+        "local": None,
+        "experiment": None,
+        "dataset": str(default_dataset) if default_dataset else None,
+        "policy_preset": str(default_policy_preset) if default_policy_preset else None,
+    }
+
+    local_path = _resolve_local_config_path(local_config)
+    if local_path is not None:
+        local_raw = training_schema.validate_local_config(read_yaml(local_path))
+        policy_config.merge(raw, training_schema.to_native(local_raw))
+        layers["local"] = str(local_path)
+
+    resolved_path = Path(path).resolve()
+    if resolved_path != DEFAULT_CONFIG.resolve():
+        layers["experiment"] = str(resolved_path)
+        exp_yaml, dataset_path, policy_preset_path, policy_replaced, finetuning_replaced = _expand_authoring_yaml(
+            read_yaml(resolved_path), config_dir=resolved_path.parent
+        )
+        if dataset_path is not None:
+            layers["dataset"] = str(dataset_path)
+        if policy_preset_path is not None:
+            layers["policy_preset"] = str(policy_preset_path)
+        override = training_schema.experiment_to_native(exp_yaml)
+        _apply_experiment_overrides(
+            raw,
+            override,
+            policy_replaced=policy_replaced,
+            finetuning_replaced=finetuning_replaced,
+        )
+
     raw = training_schema.complete_finetuning(raw)
     # New experiments use the single canonical PI05 input contract. Legacy is
     # selected only when loading a checkpoint that explicitly records it.
     raw["model"]["input_layout"] = FLAT_HISTORY
-    return raw
+    return raw, layers
+
+
+def load_settings(path: Path = DEFAULT_CONFIG, *, local_config: Any = _AUTO_LOCAL) -> dict[str, Any]:
+    settings, _ = load_settings_with_layers(path, local_config=local_config)
+    return settings
 
 
 def resolve_settings(settings: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
@@ -437,7 +609,8 @@ def build_train_config(
     """Build exactly the same TrainConfig for both stages and for inference."""
     from openpi.adapters.g2 import presets
     from openpi.models.pi0_config import LoRAOptions
-    from openpi.training import optimizer, weight_loaders
+    from openpi.training import optimizer
+    from openpi.training import weight_loaders
 
     name = training_config_name(settings)
     arm = settings["experiment"]["arm"]

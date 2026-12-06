@@ -11,9 +11,12 @@ scripts/g2/
 ├── README.md                  # 导航与快速开始
 ├── bootstrap.sh               # 安装依赖，可选下载基础权重
 ├── _env.sh                    # 共享路径、缓存和启动函数
-├── configs/                   # 日常修改的配置
-│   ├── train.yaml             # 数据、策略、模型和训练参数
-│   └── deploy.yaml            # checkpoint、GPU、端口、预热和 RTC
+├── configs/                   # 统一按职责分目录管理
+│   ├── local.example.yaml     # 本机路径与 GPU 模板（复制为 local.yaml，gitignore）
+│   ├── datasets/              # 可复用多数据源清单（如 layer3_mixed.yaml）
+│   ├── policy_preset/         # 独立 Policy 预设（如 pose_arm_base_se3.yaml）
+│   ├── train/                 # 训练基座 default.yaml 与各实验精简配置
+│   └── deploy/                # 部署配置（默认 g2_pi05.yaml）
 ├── train/                     # 统计量与训练入口
 │   ├── train_pipeline.py      # 配置解析 → norm → train
 │   ├── train_pipeline.sh      # 按 train.yaml 正常训练
@@ -43,7 +46,7 @@ scripts/g2/
 新服务器先按[环境安装指南](docs/environment.md)准备驱动、uv、仓库和协议包，再执行以下步骤。
 
 1. 安装：`bash scripts/g2/bootstrap.sh`；默认只装运行依赖，加 `--download-base` 可下载 `pi05_base`。
-2. 准备 LeRobot **v2.1** 数据，并修改 [`configs/train.yaml`](configs/train.yaml) 的数据路径、选臂和训练设置。
+2. 准备 LeRobot **v2.1** 数据；首次在新机器上复制 [`configs/local.example.yaml`](configs/local.example.yaml) 为 `configs/local.yaml`（已 gitignore）填入本机数据根目录、runs 目录与默认 GPU。
 3. 预览后短跑，再启动正式训练：
 
    ```bash
@@ -52,7 +55,7 @@ scripts/g2/
    bash scripts/g2/train/train_pipeline.sh
    ```
 
-4. 修改 [`configs/deploy.yaml`](configs/deploy.yaml) 的 checkpoint 和进程设置，启动服务：
+4. 修改 [`configs/deploy/g2_pi05.yaml`](configs/deploy/g2_pi05.yaml) 的 checkpoint 和进程设置，启动服务：
 
    ```bash
    bash scripts/g2/deploy/serve_policy.sh
@@ -79,22 +82,21 @@ scripts/g2/
 | 配置推理延迟补偿和轨迹衔接 | [RTC](docs/rtc.md) |
 | 找实现位置、理解 G2 与原生代码的依赖 | [适配架构](docs/architecture.md) |
 
-训练和部署 Shell 入口均支持 `--config PATH`。不传时分别使用 `configs/train.yaml`、`configs/deploy.yaml`。
+训练和部署 Shell 入口均支持 `--config PATH`。不传时分别使用 `configs/train/default.yaml`、`configs/deploy/g2_pi05.yaml`。
 也可直接修改 `train/train_pipeline.sh` 顶部的 `G2_TRAIN_CONFIG="..."`，保存后运行脚本。
-`train_pipeline.sh` 也接受第一个参数直接指定训练YAML；相对路径以仓库根目录为准。
-可将不同实验的 YAML 放在 `configs/` 下，通过启动参数选择：
+`train_pipeline.sh` 也接受第一个参数直接指定训练 YAML；相对路径以仓库根目录为准。
+可将不同实验的 YAML 放在 `configs/train/` 下，部署配置放在 `configs/deploy/` 下，通过启动参数选择：
 
 ```bash
-bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train_right.yaml --dry-run
-bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train_right.yaml
-bash scripts/g2/train/compute_norm_stats.sh --config scripts/g2/configs/train_right.yaml
+bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml --dry-run
+bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml
+bash scripts/g2/train/compute_norm_stats.sh --config scripts/g2/configs/train/mixed2.yaml
 
-bash scripts/g2/deploy/serve_policy.sh --config scripts/g2/configs/deploy_right.yaml
-bash scripts/g2/deploy/smoke_infer_client.sh --config scripts/g2/configs/deploy_right.yaml
+bash scripts/g2/deploy/serve_policy.sh --config scripts/g2/configs/deploy/g2_pi05.yaml
+bash scripts/g2/deploy/smoke_infer_client.sh --config scripts/g2/configs/deploy/g2_pi05.yaml
 ```
 
-上面的 `train_right.yaml`、`deploy_right.yaml` 是自定义文件名示例，需自行创建。
-训练 YAML 支持只写覆盖字段，其余继承 `configs/train.yaml`；部署 YAML 需包含完整部署设置。
+训练配置合并优先级：`configs/train/default.yaml` < `configs/local.yaml` < 实验 YAML < CLI；部署 YAML 需包含完整部署设置。
 Shell 入口也支持 Python 入口的临时覆盖，例如 `--batch-size 2`、`--port 8002`。
 所有相对配置路径均以仓库根目录为基准；其他目录下的 YAML 可传绝对路径。
 部署保留 `--deploy-config` 别名；smoke 客户端从同一份部署 YAML 读取地址和端口，`--host` / `--port` 可覆盖。
