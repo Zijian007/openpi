@@ -1,0 +1,22 @@
+# 低显存方案：vision / language / action_expert 全部 LoRA。
+vision:
+  mode: lora
+  lora:
+    rank: 16
+    alpha: 16.0
+    targets: [attention]
+    rslora: false
+language:
+  mode: lora
+  lora:
+    rank: 16
+    alpha: 16.0
+    targets: [attention, ffn]
+    rslora: false
+action_expert:
+  mode: lora
+  lora:
+    rank: 32
+    alpha: 32.0
+    targets: [attention, ffn]
+    rslora: false

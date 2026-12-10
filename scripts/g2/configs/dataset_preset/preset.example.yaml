@@ -1,0 +1,22 @@
+# Dataset Preset 完整字段参考示例（复制为 <name>.yaml 后按需修改）。
+# 规则速查：
+#   - 必须恰好定义 path（单源）或 sources（多源）之一；不包含模型尺寸 image_size。
+#   - 相对路径基于 data.root（默认 ./data 或 local.yaml 覆写）解析，绝对路径直接使用。
+#   - sources 支持纯路径字符串列表（按样本量自然混合）或 { path, name?, weight? } 对象列表（加权混合）。
+#   - 权重规则：全部不写 / 全写 auto = 自然混合；全写正数 = 按比例近似加权（两者不可混用）。
+
+sources:
+  - vr/20261022_layer3_right_ChaPai/lerobot_v21
+  - vr/20261030_layer3_right_ChaPai/lerobot_v21
+
+# 加权混合写法示例：
+# sources:
+#   - path: vr/task_a/lerobot_v21
+#     weight: 3
+#   - name: task_b
+#     path: /mnt/data/task_b/lerobot_v21
+#     weight: 1
+
+# 单源预设写法示例：
+# path: /home/zijianwang/umi_data_collection/exports/20261209_shuirongC_right
+# cameras: [hand_right_color]

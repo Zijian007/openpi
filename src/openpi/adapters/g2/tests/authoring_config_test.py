@@ -1,4 +1,4 @@
-"""Tests for G2 authoring config layers: local.yaml, datasets/, policy_preset/, finetuning shorthands."""
+"""Tests for G2 authoring config layers: local.yaml, dataset_preset/, policy_preset/, finetuning_preset/."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import pytest
 import yaml
 
 from openpi.adapters.g2 import config as g2_config
-from openpi.adapters.g2 import training_config as schema
 from openpi.adapters.g2.resume import resolve_resume
 
 
@@ -20,7 +19,8 @@ def test_all_shipped_train_configs_load_and_validate_without_local():
         settings, layers = g2_config.load_settings_with_layers(path, local_config=None)
         g2_config.validate_settings(settings)
         snapshot = g2_config.public_settings(settings)
-        assert "dataset" not in snapshot["data"]
+        assert "preset" not in snapshot["data"]
+        assert "repo_id" not in snapshot["data"]
         assert "preset" not in snapshot["policy"]
         assert isinstance(snapshot["finetuning"], dict)
         assert "preset" not in snapshot["finetuning"]
@@ -57,7 +57,7 @@ def test_migrated_mixed_and_mixed2_match_expected_semantics():
 def test_migrated_umi_and_chapai_configs_preserve_semantics():
     umi = g2_config.load_settings(g2_config.TRAIN_CONFIG_DIR / "umi.yaml", local_config=None)
     assert umi["experiment"]["arm"] == "both"
-    assert umi["data"]["repo_id"] == "test_basket"
+    assert umi["data"]["path"] == "/mnt/sda/zijianwang/umi/exports/test_basket"
     assert umi["data"]["cameras"] == ["hand_left_color", "hand_right_color"]
     assert umi["policy"]["state"]["pose"]["coordinates"]["parent_frame"] == "base_link"
     assert umi["policy"]["state"]["pose"]["delta"] is True
@@ -91,7 +91,7 @@ def test_local_yaml_precedence_and_whitelist(tmp_path, monkeypatch):
         yaml.safe_dump(
             {
                 "experiment": {"name": "exp1", "arm": "both"},
-                "data": {"dataset": "layer3_mixed"},
+                "data": {"preset": "layer3_mixed"},
                 "training": {"batch_size": 32},
                 "policy": {"preset": "pose_arm_base_se3"},
             }
@@ -99,8 +99,11 @@ def test_local_yaml_precedence_and_whitelist(tmp_path, monkeypatch):
     )
     settings, layers = g2_config.load_settings_with_layers(exp, local_config=local)
     assert Path(layers["local"]) == local.resolve()
-    assert Path(layers["dataset"]) == (g2_config.DATASETS_DIR / "layer3_mixed.yaml").resolve()
+    assert Path(layers["dataset_preset"]) == (g2_config.DATASET_PRESET_DIR / "layer3_mixed.yaml").resolve()
     assert Path(layers["policy_preset"]) == (g2_config.POLICY_PRESET_DIR / "pose_arm_base_se3.yaml").resolve()
+    assert Path(layers["finetuning_preset"]) == (
+        g2_config.FINETUNING_PRESET_DIR / "vlm_lora_action_full.yaml"
+    ).resolve()
     # local.yaml overrides default.yaml and survives dataset expansion without root
     assert settings["runtime"]["gpus"] == [2, 3]
     assert settings["training"]["fsdp_devices"] == 2
@@ -110,13 +113,12 @@ def test_local_yaml_precedence_and_whitelist(tmp_path, monkeypatch):
     assert settings["training"]["num_workers"] == 8
     assert settings["wandb"]["project"] == "local_proj"
 
-    # Experiment YAML overrides local.yaml (e.g. umi.yaml custom data.root)
+    # Absolute data.path bypasses local.yaml data.root cleanly
     exp_override = tmp_path / "exp_override.yaml"
-    exp_override.write_text(
-        yaml.safe_dump({"data": {"root": "/custom/umi", "repo_id": "basket"}})
-    )
+    exp_override.write_text(yaml.safe_dump({"data": {"path": "/custom/umi/basket"}}))
     overridden = g2_config.load_settings(exp_override, local_config=local)
-    assert overridden["data"]["root"] == "/custom/umi"
+    assert overridden["data"]["path"] == "/custom/umi/basket"
+    assert g2_config.resolve_sources(overridden["data"], base_dir=g2_config.PROJECT_ROOT)[0]["path"] == "/custom/umi/basket"
     assert overridden["checkpoints"]["base_dir"] == "/hdd/local_runs"
 
     # CLI overrides experiment + local
@@ -162,24 +164,89 @@ def test_all_policy_presets_and_finetuning_presets_are_valid(tmp_path):
         settings = g2_config.load_settings(exp, local_config=None)
         g2_config.validate_settings(settings)
 
-    for ft_name in schema.FINETUNING_PRESETS:
-        exp = tmp_path / f"ft_{ft_name}.yaml"
-        exp.write_text(yaml.safe_dump({"finetuning": ft_name}))
-        settings = g2_config.load_settings(exp, local_config=None)
+    ft_files = sorted(g2_config.FINETUNING_PRESET_DIR.glob("*.yaml"))
+    assert len(ft_files) >= 6
+    for preset_file in ft_files:
+        exp = tmp_path / f"ft_{preset_file.stem}.yaml"
+        exp.write_text(yaml.safe_dump({"model": {"finetuning": preset_file.stem}}))
+        settings, layers = g2_config.load_settings_with_layers(exp, local_config=None)
         g2_config.validate_settings(settings)
+        assert Path(layers["finetuning_preset"]) == preset_file.resolve()
+
+    custom_ft = tmp_path / "custom_ft.yaml"
+    custom_ft.write_text(
+        yaml.safe_dump(
+            {
+                "vision": {"mode": "frozen"},
+                "language": {"mode": "lora", "lora": {"rank": 8, "alpha": 8.0, "targets": ["attention"], "rslora": True}},
+                "action_expert": {"mode": "full"},
+            }
+        )
+    )
+    custom_exp = tmp_path / "exp_custom_ft.yaml"
+    custom_exp.write_text(
+        yaml.safe_dump({"model": {"finetuning": {"preset": "./custom_ft.yaml", "language": {"lora": {"rank": 24}}}}})
+    )
+    custom_settings, custom_layers = g2_config.load_settings_with_layers(custom_exp, local_config=None)
+    g2_config.validate_settings(custom_settings)
+    assert Path(custom_layers["finetuning_preset"]) == custom_ft.resolve()
+    assert custom_settings["finetuning"]["vision"]["mode"] == "frozen"
+    assert custom_settings["finetuning"]["language"]["lora"] == {
+        "rank": 24,
+        "alpha": 8.0,
+        "targets": ["attention"],
+        "rslora": True,
+    }
+    assert custom_settings["finetuning"]["action_expert"]["mode"] == "full"
 
     bad_ft = tmp_path / "ft_bad.yaml"
     bad_ft.write_text(yaml.safe_dump({"finetuning": "nonexistent"}))
-    with pytest.raises(ValueError, match="Unknown finetuning preset"):
+    with pytest.raises(FileNotFoundError, match="Unknown finetuning preset"):
         g2_config.load_settings(bad_ft, local_config=None)
 
+    for bad_name, bad_payload, match in (
+        ("nested", {"preset": "all_full", "vision": {"mode": "full"}}, "Nested finetuning.preset"),
+        ("missing_mod", {"vision": {"mode": "full"}, "language": {"mode": "full"}}, "missing modules"),
+        (
+            "unknown_key",
+            {"vision": {"mode": "full"}, "language": {"mode": "full"}, "action_expert": {"mode": "full"}, "extra": {}},
+            "Unknown YAML field",
+        ),
+    ):
+        bad_preset = tmp_path / f"bad_{bad_name}.yaml"
+        bad_preset.write_text(yaml.safe_dump(bad_payload))
+        bad_exp = tmp_path / f"exp_{bad_name}.yaml"
+        bad_exp.write_text(yaml.safe_dump({"model": {"finetuning": f"./{bad_preset.name}"}}))
+        with pytest.raises(ValueError, match=match):
+            g2_config.load_settings(bad_exp, local_config=None)
 
-def test_dataset_preset_rejects_mixed_inline_sources_or_repo_id(tmp_path):
-    for extra in ({"repo_id": "a/b"}, {"sources": [{"path": "a/b"}]}):
+
+def test_all_dataset_presets_and_validation(tmp_path):
+    ds_files = sorted(g2_config.DATASET_PRESET_DIR.glob("*.yaml"))
+    assert len(ds_files) >= 3
+    for preset_file in ds_files:
+        exp = tmp_path / f"ds_{preset_file.stem}.yaml"
+        exp.write_text(yaml.safe_dump({"data": {"preset": preset_file.stem}}))
+        settings, layers = g2_config.load_settings_with_layers(exp, local_config=None)
+        g2_config.validate_settings(settings)
+        assert Path(layers["dataset_preset"]) == preset_file.resolve()
+
+    for extra in ({"path": "a/b"}, {"sources": ["a/b"]}):
         exp = tmp_path / "conflict.yaml"
-        exp.write_text(yaml.safe_dump({"data": {"dataset": "chapai", **extra}}))
+        exp.write_text(yaml.safe_dump({"data": {"preset": "chapai", **extra}}))
         with pytest.raises(ValueError, match="cannot be combined"):
             g2_config.load_settings(exp, local_config=None)
+
+    for bad_name, bad_payload, match in (
+        ("nested", {"preset": "chapai", "sources": ["a/b"]}, "Nested data.preset"),
+        ("image_size", {"sources": ["a/b"], "image_size": [224, 224]}, "Unknown dataset preset field"),
+    ):
+        bad_preset = tmp_path / f"bad_ds_{bad_name}.yaml"
+        bad_preset.write_text(yaml.safe_dump(bad_payload))
+        bad_exp = tmp_path / f"exp_ds_{bad_name}.yaml"
+        bad_exp.write_text(yaml.safe_dump({"data": {"preset": f"./{bad_preset.name}"}}))
+        with pytest.raises(ValueError, match=match):
+            g2_config.load_settings(bad_exp, local_config=None)
 
 
 def test_legacy_v8_checkpoint_snapshot_still_resumes_and_normalizes(tmp_path):
@@ -218,15 +285,17 @@ def test_compact_five_section_fields_and_duplicate_conflict_rejection(tmp_path):
         yaml.safe_dump(
             {
                 "experiment": {"name": "compact_run", "arm": "both"},
-                "data": {"dataset": "chapai", "normalization": {"mode": "force", "max_frames": 256}},
+                "data": {"preset": "chapai", "normalization": {"mode": "force", "max_frames": 256}},
                 "policy": {"preset": "pose_arm_base_se3"},
-                "model": {"finetuning": "action_only"},
+                "model": {"finetuning": "action_full"},
                 "training": {"batch_size": 16, "steps": 4000, "save_interval": 500, "keep_period": 1000, "log_interval": 25},
             }
         )
     )
-    settings = g2_config.load_settings(compact, local_config=None)
+    settings, layers = g2_config.load_settings_with_layers(compact, local_config=None)
     g2_config.validate_settings(settings)
+    assert Path(layers["dataset_preset"]) == (g2_config.DATASET_PRESET_DIR / "chapai.yaml").resolve()
+    assert Path(layers["finetuning_preset"]) == (g2_config.FINETUNING_PRESET_DIR / "action_full.yaml").resolve()
     assert "normalization" not in settings["data"]
     assert settings["normalization"] == {"mode": "force", "max_frames": 256}
     assert g2_config.finetuning_modes(settings) == {
@@ -239,7 +308,7 @@ def test_compact_five_section_fields_and_duplicate_conflict_rejection(tmp_path):
     assert settings["training"]["log_interval"] == 25
 
     for conflicting in (
-        {"model": {"finetuning": "full"}, "finetuning": "vlm_lora"},
+        {"model": {"finetuning": "all_full"}, "finetuning": "vlm_lora_action_full"},
         {"training": {"save_interval": 500}, "checkpoints": {"save_interval": 1000}},
         {"training": {"log_interval": 20}, "logging": {"log_interval": 50}},
         {"data": {"normalization": {"mode": "force"}}, "normalization": {"mode": "auto"}},

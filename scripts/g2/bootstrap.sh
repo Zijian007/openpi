@@ -56,6 +56,6 @@ print('pi05_base ->', download.maybe_download('gs://openpi-assets/checkpoints/pi
 fi
 
 echo "[bootstrap] done. Next:"
-echo "  1) rsync lerobot v2.1 → \${HF_LEROBOT_HOME}/<data.repo_id>/"
+echo "  1) rsync lerobot v2.1 → \${HF_LEROBOT_HOME}/<相对 data.path>/"
 echo "  2) bash scripts/g2/train/compute_norm_stats.sh"
 echo "  3) bash scripts/g2/train/train_smoke.sh"

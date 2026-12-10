@@ -16,15 +16,16 @@ def test_base_template_imports_without_reading_training_yaml():
     with patch.object(g2_config, "read_yaml", side_effect=AssertionError("base template must not depend on live YAML")):
         namespace = runpy.run_path(str(path))
     config = namespace["base_config"]("right")
-    assert config.data.repo_id == "vr/Sing_TeaPi/lerobot_v21"
+    assert config.data.repo_id == "local/default"
     assert config.data.arm == "right"
 
 
 def test_experiments_override_base_template_dataset():
     settings = g2_config.load_settings()
-    settings["data"]["repo_id"] = "vr/another_task/lerobot_v21"
+    settings["data"]["path"] = "vr/another_task/lerobot_v21"
     config = g2_config.build_train_config(settings)
-    assert config.data.repo_id == settings["data"]["repo_id"]
+    assert config.data.repo_id == g2_config.asset_id(settings)
+    assert config.data.data_root == str((g2_config.PROJECT_ROOT / "data/vr/another_task/lerobot_v21").resolve())
 
 
 @pytest.mark.parametrize("arm", ["both", "left", "right"])

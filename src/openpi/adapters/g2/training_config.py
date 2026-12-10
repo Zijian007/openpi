@@ -13,33 +13,6 @@ LORA_DEFAULTS = {
     "language": {"rank": 16, "alpha": 16.0, "targets": ["attention", "ffn"], "rslora": False},
     "action_expert": {"rank": 32, "alpha": 32.0, "targets": ["attention", "ffn"], "rslora": False},
 }
-FINETUNING_PRESETS = {
-    "full": {
-        "vision": {"mode": "full"},
-        "language": {"mode": "full"},
-        "action_expert": {"mode": "full"},
-    },
-    "vlm_lora": {
-        "vision": {"mode": "lora"},
-        "language": {"mode": "lora"},
-        "action_expert": {"mode": "full"},
-    },
-    "llm_lora": {
-        "vision": {"mode": "frozen"},
-        "language": {"mode": "lora"},
-        "action_expert": {"mode": "full"},
-    },
-    "action_only": {
-        "vision": {"mode": "frozen"},
-        "language": {"mode": "frozen"},
-        "action_expert": {"mode": "full"},
-    },
-    "low_mem": {
-        "vision": {"mode": "lora"},
-        "language": {"mode": "lora"},
-        "action_expert": {"mode": "lora"},
-    },
-}
 FINETUNING_FIELDS = {module: {"mode": None, "lora": {"rank", "alpha", "targets", "rslora"}} for module in LORA_DEFAULTS}
 LOCAL_CONFIG_FIELDS = {
     "runtime": {"gpus", "fsdp_devices", "mem_fraction"},
@@ -48,7 +21,7 @@ LOCAL_CONFIG_FIELDS = {
     "training": {"num_workers"},
     "logging": {"wandb": {"project"}},
 }
-DATASET_PRESET_FIELDS = {"sources", "repo_id", "root", "cameras", "image_size"}
+DATASET_PRESET_FIELDS = {"sources", "path", "root", "cameras"}
 POLICY_COORDINATES_DEFAULTS = {
     "parent_frame": "base_link",
     "ee_frame": "flange",
@@ -165,37 +138,44 @@ def validate_local_config(source):
     return copy.deepcopy(source)
 
 
-def expand_finetuning(value):
-    """Expand a finetuning preset string or {preset, ...overrides} mapping into module specs."""
+def expand_finetuning(value, *, preset_loader=None):
+    """Expand a finetuning preset name/path or {preset, ...overrides} mapping into module specs.
+
+    Returns (expanded_finetuning_dict, preset_path_or_None).
+    """
     if isinstance(value, str):
-        if value not in FINETUNING_PRESETS:
-            raise ValueError(
-                f"Unknown finetuning preset {value!r}; choose from {sorted(FINETUNING_PRESETS)}"
-            )
-        return copy.deepcopy(FINETUNING_PRESETS[value])
-    if not isinstance(value, dict):
-        raise TypeError("settings.finetuning must be a preset name or YAML mapping")
-    if "preset" not in value:
-        return copy.deepcopy(value)
-    preset = value["preset"]
-    if not isinstance(preset, str) or preset not in FINETUNING_PRESETS:
-        raise ValueError(
-            f"Unknown finetuning preset {preset!r}; choose from {sorted(FINETUNING_PRESETS)}"
-        )
-    result = copy.deepcopy(FINETUNING_PRESETS[preset])
-    for key, override in value.items():
-        if key == "preset":
-            continue
-        if key not in LORA_DEFAULTS:
-            raise ValueError(f"Unknown YAML field: settings.finetuning.{key}")
-        if not isinstance(override, dict):
-            raise TypeError(f"settings.finetuning.{key} must be a YAML mapping")
-        for subkey, subval in override.items():
-            if subkey == "lora" and isinstance(subval, dict):
-                result[key].setdefault("lora", {}).update(copy.deepcopy(subval))
-            else:
-                result[key][subkey] = copy.deepcopy(subval)
-    return result
+        preset_ref = value
+        overrides = {}
+    elif isinstance(value, dict):
+        if "preset" not in value:
+            return copy.deepcopy(value), None
+        preset_ref = value["preset"]
+        overrides = {key: val for key, val in value.items() if key != "preset"}
+    else:
+        raise TypeError("settings.finetuning must be a preset name, YAML path, or YAML mapping")
+    if not isinstance(preset_ref, str) or not preset_ref.strip():
+        raise ValueError("settings.finetuning.preset must be a nonempty preset name or YAML path")
+    if preset_loader is None:
+        raise ValueError("Finetuning preset loading requires a preset_loader")
+    preset_raw, preset_path = preset_loader(preset_ref)
+    if not isinstance(preset_raw, dict):
+        raise TypeError(f"Finetuning preset must be a YAML mapping: {preset_path}")
+    if "preset" in preset_raw:
+        raise ValueError(f"Nested finetuning.preset is not supported in {preset_path}")
+    _validate_fields(preset_raw, FINETUNING_FIELDS, f"finetuning preset ({preset_path})")
+    missing = set(LORA_DEFAULTS) - preset_raw.keys()
+    if missing:
+        raise ValueError(f"Finetuning preset {preset_path} is missing modules: {sorted(missing)}")
+    result = copy.deepcopy(preset_raw)
+    if overrides:
+        _validate_fields(overrides, FINETUNING_FIELDS, "settings.finetuning")
+        for key, override in overrides.items():
+            for subkey, subval in override.items():
+                if subkey == "lora":
+                    result[key].setdefault("lora", {}).update(copy.deepcopy(subval))
+                else:
+                    result[key][subkey] = copy.deepcopy(subval)
+    return result, preset_path
 
 
 def _policy_branch_defaults(group, kind):
@@ -307,7 +287,7 @@ def to_native(source):
         raise TypeError("settings must be a YAML mapping")
     source = normalize_compact_layout(without_legacy_fields(source))
     if "finetuning" in source:
-        source["finetuning"] = expand_finetuning(source["finetuning"])
+        source["finetuning"], _ = expand_finetuning(source["finetuning"])
     _validate_fields(source, SOURCE_FIELDS, "settings")
     if source.get("model", {}).get("type", "pi05") != "pi05":
         raise ValueError("The OpenPI G2 training entry point supports model.type: pi05")

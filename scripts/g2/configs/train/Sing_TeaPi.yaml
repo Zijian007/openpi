@@ -5,11 +5,11 @@ experiment:
   arm: right
 
 data:
-  repo_id: vr/Sing_TeaPi/lerobot_v21
+  path: vr/Sing_TeaPi/lerobot_v21
   normalization: { mode: force }
 
 policy:
   preset: pose_base_comp
 
 model:
-  finetuning: vlm_lora
+  finetuning: vlm_lora_action_full

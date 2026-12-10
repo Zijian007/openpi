@@ -30,7 +30,7 @@ class G2TrainConfig(TrainConfig):
 
 
 # Base model template; explicit YAML module modes determine the actual training model.
-_DEFAULT_REPO_ID = "vr/Sing_TeaPi/lerobot_v21"
+_DEFAULT_REPO_ID = "local/default"
 _BASE = G2TrainConfig(
     name="pi05_g2_vr",
     model=pi0_config.Pi0Config(pi05=True, action_horizon=50),

@@ -1,0 +1,7 @@
+# 全参微调：vision / language / action_expert 全部全参训练。
+vision:
+  mode: full
+language:
+  mode: full
+action_expert:
+  mode: full

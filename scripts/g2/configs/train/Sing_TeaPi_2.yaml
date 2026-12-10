@@ -17,4 +17,4 @@ policy:
   preset: pose_base_comp
 
 model:
-  finetuning: vlm_lora
+  finetuning: vlm_lora_action_full

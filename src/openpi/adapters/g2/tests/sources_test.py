@@ -1,23 +1,25 @@
 import copy
 import importlib.util
 import json
-import pickle
 from pathlib import Path
+import pickle
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 import pytest
 import yaml
+
+from openpi import transforms
 from openpi.adapters.g2 import config as g2_config
-from openpi.adapters.g2.data import DatasetFactory, G2Dataset, RepackG2
+from openpi.adapters.g2.data import DatasetFactory
+from openpi.adapters.g2.data import G2Dataset
+from openpi.adapters.g2.data import RepackG2
 from openpi.adapters.g2.mixture import prepare_mixture
 from openpi.adapters.g2.resume import resolve_resume
 from openpi.adapters.g2.tests.dataset_test import RecordedDataset
 from openpi.adapters.g2.transforms import G2Inputs
 from openpi.training.config import DataConfig
-
-from openpi import transforms
 
 
 def settings_for(tmp_path):
@@ -53,12 +55,13 @@ def settings_for(tmp_path):
 
 def test_sources_override_default_selection_and_reject_cli_paths(tmp_path):
     path = tmp_path / "config.yaml"
-    path.write_text("data:\n  sources:\n    - path: a\n    - path: b\n  image_size: [224, 224]\n")
+    path.write_text("data:\n  sources:\n    - a\n    - b\n  image_size: [224, 224]\n")
     settings = g2_config.load_settings(path)
+    assert "path" not in settings["data"]
     assert "repo_id" not in settings["data"]
     assert settings["data"]["root"] == "./data"
     g2_config.validate_settings(settings)
-    for flag in ("repo_id", "data_root"):
+    for flag in ("data_path", "data_root"):
         with pytest.raises(ValueError, match="YAML"):
             g2_config.resolve_settings(settings, {flag: "other"})
     settings["data"]["image_size"] = [480, 640]

@@ -1,0 +1,12 @@
+# 冻结视觉编码器，语言模块 LoRA，动作专家全参训练。
+vision:
+  mode: frozen
+language:
+  mode: lora
+  lora:
+    rank: 16
+    alpha: 16.0
+    targets: [attention, ffn]
+    rslora: false
+action_expert:
+  mode: full

@@ -5,13 +5,13 @@ experiment:
   arm: right
 
 data:
-  dataset: chapai
+  preset: chapai
 
 policy:
   preset: pose_arm_base_se3
 
 model:
-  finetuning: full
+  finetuning: all_full
 
 training:
   batch_size: 64

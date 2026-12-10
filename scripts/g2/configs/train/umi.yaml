@@ -6,13 +6,11 @@ experiment:
   arm: both
 
 data:
-  root: /home/zijianwang/umi_data_collection/exports
-  repo_id: test_basket
+  path: /mnt/sda/zijianwang/umi/exports/test_basket
   cameras: [hand_left_color, hand_right_color]
-  image_size: [224, 224]
 
 policy:
   preset: umi_se3
 
 model:
-  finetuning: vlm_lora
+  finetuning: vlm_lora_action_full

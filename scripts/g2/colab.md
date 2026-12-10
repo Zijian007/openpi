@@ -133,7 +133,7 @@ cd /content/openpi
 cd /content/openpi
 CUDA_VISIBLE_DEVICES=0 bash scripts/g2/train/train_smoke.sh \
   --config scripts/g2/configs/train.yaml \
-  --data-root /content/data --repo-id "$REPO_ID" \
+  --data-root /content/data --data-path "$DATA_PATH" \
   --vision-mode lora --language-mode lora --action-expert-mode lora \
   --num-workers 2 --log-interval 1 --no-wandb
 ```
@@ -141,7 +141,7 @@ CUDA_VISIBLE_DEVICES=0 bash scripts/g2/train/train_smoke.sh \
 - 想先只检查配置解析而不启动训练，在命令末尾加上 `--dry-run`。
 - **检查点**：看到 `Step 20` 和 `Done:` 表示整条链路验证通过（输出位于 `/content/openpi/runs/g2_vr_smoke_*/`，含 `train.log`）。详见 [G2 短跑与正式训练](docs/training.md#预览短跑正式训练)。
 
-> **改用多数据集 YAML 时**：在配置里填写 `data.root` 和各 `data.sources[].path`，命令行去掉 `--data-root` 和 `--repo-id`。参考 [多数据集和采样配置](docs/training.md#多数据集) · [G2 Policy 配置](docs/policy.md)。
+> **改用多数据集 YAML 时**：在配置里填写 `data.root` 和各 `data.sources`，命令行去掉 `--data-root` 和 `--data-path`。参考 [多数据集和采样配置](docs/training.md#多数据集) · [G2 Policy 配置](docs/policy.md)。
 
 ---
 
@@ -157,7 +157,7 @@ cd /content/openpi
 CUDA_VISIBLE_DEVICES=0 bash scripts/g2/train/train_pipeline.sh \
   --config scripts/g2/configs/train.yaml \
   --exp-name "$EXP_NAME" --checkpoint-base-dir /content/openpi/runs \
-  --data-root /content/data --repo-id "$REPO_ID" \
+  --data-root /content/data --data-path "$DATA_PATH" \
   --vision-mode lora --language-mode lora --action-expert-mode lora \
   --batch-size 1 --num-workers 2 --no-wandb \
   --steps 500 --warmup-steps 100 --decay-steps 2000 \

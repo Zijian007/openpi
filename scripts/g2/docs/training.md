@@ -39,11 +39,11 @@ runs/<experiment.name>/
 
 ## 数据
 
-OpenPI 读 **LeRobot v2.1**。目录是 `data.root / data.repo_id`，不是写死的文件夹名。需要 `meta/episodes_stats.jsonl`。
+OpenPI 读 **LeRobot v2.1**。单源写 `data.path`（绝对路径直接生效，相对路径基于 `data.root` 解析），不是写死的文件夹名。需要 `meta/episodes_stats.jsonl`。
 
 ```bash
 # 采数机导出 v2.1 后同步到训练机
-rsync -avP .../recorded/vr/lerobot_v21/ ~/openpi/data/<data.repo_id>/
+rsync -avP .../recorded/vr/lerobot_v21/ ~/openpi/data/<相对 data.path>/
 ```
 
 `HF_LEROBOT_HOME` 默认等于 YAML 的 `data.root`（见 `scripts/g2/_env.sh`）。导出列和段边界见[公共契约](../../../../g2-policy-protocol/README.md#职责划分)。
@@ -52,9 +52,9 @@ rsync -avP .../recorded/vr/lerobot_v21/ ~/openpi/data/<data.repo_id>/
 
 ### 多数据集与预设目录
 
-- **数据集清单**：放在 `scripts/g2/configs/datasets/<name>.yaml`（如 `layer3_mixed.yaml`、`chapai.yaml`），实验 YAML 只需写 `data: { dataset: layer3_mixed }`，也可在同级覆写 `cameras` 或 `root`。也可直接内联 `data.sources`（示例：[`configs/train/multi_dataset.yaml`](../configs/train/multi_dataset.yaml)）。
+- **数据集预设**：放在 `scripts/g2/configs/dataset_preset/<name>.yaml`（如 `layer3_mixed.yaml`、`chapai.yaml`，完整字段见 `preset.example.yaml`），实验 YAML 只需写 `data: { preset: layer3_mixed }`，也可在同级覆写 `cameras` 或 `root`。也可直接内联单源 `data.path` 或多源 `data.sources`（支持纯路径字符串列表或 `{ path, weight }`，示例：[`configs/train/multi_dataset.yaml`](../configs/train/multi_dataset.yaml)）。
 - **Policy 预设**：放在 `scripts/g2/configs/policy_preset/<name>.yaml`（`pose_base_comp`、`pose_arm_base_se3`、`pose_arm_base_rel_se3`、`umi_se3`、`joint_abs`、`joint_delta`），实验 YAML 通过 `policy: { preset: <name> }` 引用并可在同级覆写局部字段（如 `action: { pose: { source: state } }`）。
-- **Finetuning 简写**：支持 `full`、`vlm_lora`、`llm_lora`、`action_only`、`low_mem`，或 `{ preset: vlm_lora, vision: { lora: { rank: 32 } } }` 局部覆写。
+- **Finetuning 预设**：放在 `scripts/g2/configs/finetuning_preset/<name>.yaml`（`all_full`、`vlm_lora_action_full`、`llm_lora_action_full`、`action_full`、`all_lora`，完整字段见 `preset.example.yaml`），实验 YAML 支持字符串简写 `model.finetuning: vlm_lora_action_full`、自定义 `.yaml` 路径，或 `{ preset: vlm_lora_action_full, vision: { lora: { rank: 32 } } }` 局部覆写。
 - **本机环境**：`configs/local.yaml`（gitignored）存放 `data.root`、`checkpoints.base_dir/assets_dir`、`runtime`、`training.num_workers` 与 `logging.wandb.project`。合并优先级：**`train/default.yaml` < `local.yaml` < 实验 YAML < CLI**；可用 `--no-local` 或 `G2_LOCAL_CONFIG=""` 临时跳过。
 
 ```bash
@@ -68,9 +68,9 @@ bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/multi_dataset.y
 
 多源统计量写入 `.cache/g2/norm/<签名>/mix-<指纹>`，按展开分布计算，norm 阶段不解码视频。checkpoint 保存 asset_id，部署无需原始数据。续训校验混合身份，复用 checkpoint 统计量，但不保证数据顺序接续。
 
-训练和部署代码与协议包一起更新。旧单源 checkpoint 的 asset_id 仍为原 repo_id。完整规则见[多数据集与图像尺寸](../../../../g2-policy-protocol/docs/policy-config.md#多数据集与图像尺寸)。
+训练和部署代码与协议包一起更新。完整规则见[多数据集与图像尺寸](../../../../g2-policy-protocol/docs/policy-config.md#多数据集与图像尺寸)。
 
-先改这几项就能跑：`experiment.name`、`experiment.arm`、`data.root`、`data.repo_id`、`runtime.gpus`。
+先改这几项就能跑：`experiment.name`、`experiment.arm`、`data.path`（或 `data.preset`）、`runtime.gpus`。
 `policy` 默认已是 TeaPi：右臂实测绝对位姿，学习指令相对当前实测的分量差。改作差/坐标/历史见字段速查；自定义 YAML 只写要覆盖的叶子，其余继承 `configs/train.yaml`。字段翻译与 checkpoint 快照由 `openpi.adapters.g2.training_config` 维护。训练 YAML 没有格式版本号：未知字段一律拒绝；字段含义改变时换字段名。共享包只约束 `policy` 的状态、动作和时序语义。
 
 | 字段 | 含义 |

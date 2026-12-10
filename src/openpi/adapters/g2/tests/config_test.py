@@ -56,7 +56,7 @@ def test_build_config_preserves_model_data_and_lr_settings(overrides):
     settings = g2_config.resolve_settings(g2_config.load_settings(), overrides)
     config = g2_config.build_train_config(settings)
     assert config.model.action_horizon == 50
-    assert config.data.repo_id == settings["data"]["repo_id"]
+    assert config.data.repo_id == g2_config.asset_id(settings)
     assert config.data.policy == settings["policy"]
     assert config.lr_schedule.decay_steps == config.num_train_steps == 50000
     assert (
@@ -144,7 +144,7 @@ def test_norm_and_train_workers_use_identical_resolved_settings(tmp_path):
         (("finetuning", "vision", "lora", "alpha"), float("inf")),
         (("data", "cameras"), ["hand_left_color"]),
         (("data", "cameras"), ["head_color", "head_color"]),
-        (("data", "repo_id"), "../outside"),
+        (("data", "path"), "hf://org/outside"),
     ],
 )
 def test_invalid_yaml_fails_before_training(path, value):

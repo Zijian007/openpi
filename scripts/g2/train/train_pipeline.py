@@ -107,7 +107,7 @@ def _parse_argv(argv: list[str]):
     parser.add_argument("--arm", choices=("both", "left", "right"))
     for module in ("vision", "language", "action-expert"):
         parser.add_argument(f"--{module}-mode", choices=("frozen", "lora", "full"))
-    for flag in ("exp-name", "repo-id", "data-root", "checkpoint-base-dir", "assets-base-dir", "params-path"):
+    for flag in ("exp-name", "data-path", "data-root", "checkpoint-base-dir", "assets-base-dir", "params-path"):
         parser.add_argument(f"--{flag}")
     for flag in (
         "batch-size",

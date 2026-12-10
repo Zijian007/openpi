@@ -6,7 +6,7 @@ experiment:
   arm: both
 
 data:
-  dataset: layer3_mixed
+  preset: layer3_mixed
   cameras: [hand_left_color, hand_right_color]
 
 policy:
@@ -14,7 +14,7 @@ policy:
   action: { pose: { source: state } }
 
 model:
-  finetuning: full
+  finetuning: all_full
 
 training:
   batch_size: 64

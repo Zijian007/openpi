@@ -1,7 +1,0 @@
-# ChaPai 双批次右臂数据源（自然混合）。
-image_size: [224, 224]
-sources:
-  - path: vr/20261022_layer3_right_ChaPai/lerobot_v21
-    weight: auto
-  - path: vr/20261030_layer3_right_ChaPai/lerobot_v21
-    weight: auto

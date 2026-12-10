@@ -30,8 +30,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 CONFIG_DIR = PROJECT_ROOT / "scripts/g2/configs"
 TRAIN_CONFIG_DIR = CONFIG_DIR / "train"
 DEPLOY_CONFIG_DIR = CONFIG_DIR / "deploy"
-DATASETS_DIR = CONFIG_DIR / "datasets"
+DATASET_PRESET_DIR = CONFIG_DIR / "dataset_preset"
 POLICY_PRESET_DIR = CONFIG_DIR / "policy_preset"
+FINETUNING_PRESET_DIR = CONFIG_DIR / "finetuning_preset"
 LOCAL_CONFIG = CONFIG_DIR / "local.yaml"
 DEFAULT_CONFIG = TRAIN_CONFIG_DIR / "default.yaml"
 DEFAULT_DEPLOY_CONFIG = DEPLOY_CONFIG_DIR / "g2_pi05.yaml"
@@ -48,7 +49,7 @@ CLI_FIELDS = {
     "smoke": ("run", "smoke"),
     "exp_name": ("experiment", "name"),
     "arm": ("experiment", "arm"),
-    "repo_id": ("data", "repo_id"),
+    "data_path": ("data", "path"),
     "data_root": ("data", "root"),
     "action_horizon": ("policy", "timing", "action_horizon"),
     "params_path": ("model", "params_path"),
@@ -218,25 +219,27 @@ def _resolve_preset_path(ref: str, *, directory: Path, config_dir: Path, kind: s
 def resolve_dataset_preset(
     data: dict[str, Any],
     *,
-    datasets_dir: Path = DATASETS_DIR,
+    dataset_preset_dir: Path = DATASET_PRESET_DIR,
     config_dir: Path = CONFIG_DIR,
 ) -> tuple[dict[str, Any], Path | None]:
-    if not isinstance(data, dict) or "dataset" not in data:
+    if not isinstance(data, dict) or "preset" not in data:
         return data, None
-    if "repo_id" in data or "sources" in data:
-        raise ValueError("data.dataset cannot be combined with data.repo_id or data.sources")
+    if "path" in data or "sources" in data:
+        raise ValueError("data.preset cannot be combined with data.path or data.sources")
     preset_path = _resolve_preset_path(
-        data["dataset"], directory=datasets_dir, config_dir=config_dir, kind="dataset"
+        data["preset"], directory=dataset_preset_dir, config_dir=config_dir, kind="dataset"
     )
     preset = read_yaml(preset_path)
+    if "preset" in preset:
+        raise ValueError(f"Nested data.preset is not supported in {preset_path}")
     unknown = set(preset) - training_schema.DATASET_PRESET_FIELDS
     if unknown:
         raise ValueError(f"Unknown dataset preset field in {preset_path}: {min(unknown)}")
-    if ("sources" in preset) == ("repo_id" in preset):
-        raise ValueError(f"Dataset preset {preset_path} must define exactly one of 'sources' or 'repo_id'")
+    if ("sources" in preset) == ("path" in preset):
+        raise ValueError(f"Dataset preset {preset_path} must define exactly one of 'sources' or 'path'")
     merged = copy.deepcopy(preset)
     for key, value in data.items():
-        if key != "dataset":
+        if key != "preset":
             merged[key] = copy.deepcopy(value)
     return merged, preset_path
 
@@ -266,17 +269,19 @@ def _expand_authoring_yaml(
     source: dict[str, Any],
     *,
     config_dir: Path,
-    datasets_dir: Path = DATASETS_DIR,
+    dataset_preset_dir: Path = DATASET_PRESET_DIR,
     policy_preset_dir: Path = POLICY_PRESET_DIR,
-) -> tuple[dict[str, Any], Path | None, Path | None, bool, bool]:
-    expanded = copy.deepcopy(source)
-    dataset_path = None
+    finetuning_preset_dir: Path = FINETUNING_PRESET_DIR,
+) -> tuple[dict[str, Any], Path | None, Path | None, Path | None, bool, bool]:
+    expanded = training_schema.normalize_compact_layout(source)
+    dataset_preset_path = None
     policy_preset_path = None
+    finetuning_preset_path = None
     policy_replaced = False
     finetuning_replaced = False
-    if isinstance(expanded.get("data"), dict) and "dataset" in expanded["data"]:
-        expanded["data"], dataset_path = resolve_dataset_preset(
-            expanded["data"], datasets_dir=datasets_dir, config_dir=config_dir
+    if isinstance(expanded.get("data"), dict) and "preset" in expanded["data"]:
+        expanded["data"], dataset_preset_path = resolve_dataset_preset(
+            expanded["data"], dataset_preset_dir=dataset_preset_dir, config_dir=config_dir
         )
     if isinstance(expanded.get("policy"), dict) and "preset" in expanded["policy"]:
         def _load_policy_preset(ref: str) -> tuple[dict[str, Any], Path]:
@@ -289,12 +294,25 @@ def _expand_authoring_yaml(
             expanded["policy"], preset_loader=_load_policy_preset
         )
         policy_replaced = True
-    finetuning = expanded.get("finetuning")
-    if finetuning is None and isinstance(expanded.get("model"), dict):
-        finetuning = expanded["model"].get("finetuning")
-    if isinstance(finetuning, str) or (isinstance(finetuning, dict) and "preset" in finetuning):
-        finetuning_replaced = True
-    return expanded, dataset_path, policy_preset_path, policy_replaced, finetuning_replaced
+    if "finetuning" in expanded:
+        def _load_finetuning_preset(ref: str) -> tuple[dict[str, Any], Path]:
+            preset_path = _resolve_preset_path(
+                ref, directory=finetuning_preset_dir, config_dir=config_dir, kind="finetuning"
+            )
+            return read_yaml(preset_path), preset_path
+
+        expanded["finetuning"], finetuning_preset_path = training_schema.expand_finetuning(
+            expanded["finetuning"], preset_loader=_load_finetuning_preset
+        )
+        finetuning_replaced = finetuning_preset_path is not None
+    return (
+        expanded,
+        dataset_preset_path,
+        policy_preset_path,
+        finetuning_preset_path,
+        policy_replaced,
+        finetuning_replaced,
+    )
 
 
 def _apply_experiment_overrides(
@@ -307,8 +325,8 @@ def _apply_experiment_overrides(
     remaining = copy.deepcopy(override)
     if "data" in remaining:
         override_data = remaining["data"]
-        if "sources" in override_data or "repo_id" in override_data:
-            raw["data"].pop("repo_id" if "sources" in override_data else "sources", None)
+        if "sources" in override_data or "path" in override_data:
+            raw["data"].pop("path" if "sources" in override_data else "sources", None)
             raw["data"].update(override_data)
             remaining.pop("data")
         elif "image_size" in override_data:
@@ -325,7 +343,7 @@ def load_settings_with_layers(
     *,
     local_config: Any = _AUTO_LOCAL,
 ) -> tuple[dict[str, Any], dict[str, str | None]]:
-    default_yaml, default_dataset, default_policy_preset, _, _ = _expand_authoring_yaml(
+    default_yaml, default_dataset, default_policy_preset, default_finetuning_preset, _, _ = _expand_authoring_yaml(
         read_yaml(DEFAULT_CONFIG), config_dir=DEFAULT_CONFIG.parent
     )
     raw = training_schema.complete_finetuning(training_schema.to_native(default_yaml))
@@ -342,8 +360,9 @@ def load_settings_with_layers(
         "default": str(DEFAULT_CONFIG.resolve()),
         "local": None,
         "experiment": None,
-        "dataset": str(default_dataset) if default_dataset else None,
+        "dataset_preset": str(default_dataset) if default_dataset else None,
         "policy_preset": str(default_policy_preset) if default_policy_preset else None,
+        "finetuning_preset": str(default_finetuning_preset) if default_finetuning_preset else None,
     }
 
     local_path = _resolve_local_config_path(local_config)
@@ -355,13 +374,20 @@ def load_settings_with_layers(
     resolved_path = Path(path).resolve()
     if resolved_path != DEFAULT_CONFIG.resolve():
         layers["experiment"] = str(resolved_path)
-        exp_yaml, dataset_path, policy_preset_path, policy_replaced, finetuning_replaced = _expand_authoring_yaml(
-            read_yaml(resolved_path), config_dir=resolved_path.parent
-        )
-        if dataset_path is not None:
-            layers["dataset"] = str(dataset_path)
+        (
+            exp_yaml,
+            dataset_preset_path,
+            policy_preset_path,
+            finetuning_preset_path,
+            policy_replaced,
+            finetuning_replaced,
+        ) = _expand_authoring_yaml(read_yaml(resolved_path), config_dir=resolved_path.parent)
+        if dataset_preset_path is not None:
+            layers["dataset_preset"] = str(dataset_preset_path)
         if policy_preset_path is not None:
             layers["policy_preset"] = str(policy_preset_path)
+        if finetuning_preset_path is not None:
+            layers["finetuning_preset"] = str(finetuning_preset_path)
         override = training_schema.experiment_to_native(exp_yaml)
         _apply_experiment_overrides(
             raw,
@@ -385,8 +411,8 @@ def load_settings(path: Path = DEFAULT_CONFIG, *, local_config: Any = _AUTO_LOCA
 def resolve_settings(settings: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
     result = copy.deepcopy(settings)
     overrides = dict(overrides)
-    if "sources" in settings["data"] and any(key in overrides for key in ("repo_id", "data_root")):
-        raise ValueError("For data.sources, set paths in YAML; --repo-id and --data-root are not supported")
+    if "sources" in settings["data"] and any(key in overrides for key in ("data_path", "data_root")):
+        raise ValueError("For data.sources, set paths in YAML; --data-path and --data-root are not supported")
     for module in ("vision", "language", "action_expert"):
         if f"{module}_mode" in overrides:
             result["finetuning"][module]["mode"] = overrides.pop(f"{module}_mode")
@@ -429,7 +455,7 @@ def selected_cameras(settings: dict[str, Any]) -> tuple[str, ...]:
 
 def asset_id(settings):
     if "sources" not in settings["data"]:
-        return settings["data"]["repo_id"]
+        return resolve_sources(settings["data"], base_dir=PROJECT_ROOT)[0]["repo_id"]
     if "mixture" not in settings:
         raise ValueError(
             "Multi-source training needs resolved mixture metadata; run scripts/g2/train/train_pipeline.sh"
@@ -456,9 +482,9 @@ def checkpoint_dir(settings: dict[str, Any]) -> Path:
 
 
 def normalization_signature(settings: dict[str, Any]) -> dict:
+    sources = resolve_sources(settings["data"], base_dir=PROJECT_ROOT)
     return {
-        "data_root": settings["data"]["root"],
-        "repo_id": settings["data"].get("repo_id"),
+        "data_path": None if "sources" in settings["data"] else sources[0]["path"],
         "arm": settings["experiment"]["arm"],
         "policy": policy_semantics(settings),
         "cameras": list(selected_cameras(settings)),
@@ -645,7 +671,7 @@ def build_train_config(
     asset = asset_id(settings)
     data = dataclasses.replace(
         base.data,
-        repo_id=settings["data"].get("repo_id", asset),
+        repo_id=asset,
         sources=sources if "sources" in settings["data"] else None,
         data_root=sources[0]["path"] if "sources" not in settings["data"] else None,
         mixture=settings.get("mixture"),

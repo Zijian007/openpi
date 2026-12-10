@@ -1,0 +1,7 @@
+# 冻结视觉与语言模块，仅全参训练动作专家。
+vision:
+  mode: frozen
+language:
+  mode: frozen
+action_expert:
+  mode: full

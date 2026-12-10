@@ -1,56 +1,70 @@
-# OpenPI G2 默认训练基座；实验 YAML 只需写差异字段。
+# OpenPI G2 默认训练基座兼完整字段速查参考。
+# 新建实验时请新建 <exp>.yaml 并只写差异字段，勿直接修改本文件。
 # 合并优先级：train/default.yaml < local.yaml < 实验 YAML < CLI。
+# 本机路径与 GPU 请放在 scripts/g2/configs/local.yaml；短跑/续训推荐走 CLI --smoke / --run。
+# 预览生效配置：.venv/bin/python scripts/g2/train/train_pipeline.py --config <实验YAML> --dry-run
 
+# === 核心 5 段（日常实验通常只覆盖以下差异项）===
 experiment:
-  name: g2_experiment
-  arm: right
+  name: g2_experiment            # 实验目录名（runs/<name>）；实验 YAML 可写 auto 自动生成名称或模板
+  arm: right                     # both | left | right（决定机械臂维度与默认相机列表）
 
 data:
-  root: ./data
-  repo_id: vr/Sing_TeaPi/lerobot_v21
-  cameras: null
+  root: ./data                   # 相对路径前缀（通常在 local.yaml 覆写；data.path 写绝对路径时自动忽略）
+  path: vr/Sing_TeaPi/lerobot_v21  # 单源路径（支持绝对路径或相对 data.root；与 preset / sources 三选一）
+  # preset: layer3_mixed         # 引用 configs/dataset_preset/<name>.yaml（完整字段见 preset.example.yaml）
+  # sources: [vr/a/lerobot_v21, vr/b/lerobot_v21]  # 内联多源列表（支持纯路径字符串或 { path, weight }）
+  cameras: null                  # null = 选臂对应全部相机；或显式列表 [hand_left_color, hand_right_color]
+  image_size: [224, 224]         # OpenPI Pi05 输入图像尺寸（仅支持 [224, 224]）
   normalization:
-    mode: auto
-    max_frames: null
+    mode: auto                   # auto（签名匹配复用缓存）| force（强制重算）| skip（跳过计算）
+    max_frames: null             # null = 全量统计；填正整数则抽样估计
 
 policy:
+  # 预设见 configs/policy_preset/（完整字段见 preset.example.yaml）：
+  #   pose_base_comp | pose_arm_base_se3 | pose_arm_base_rel_se3 | umi_se3 | joint_abs | joint_delta
   preset: pose_base_comp
+  # 可在同级覆写任意子字段，例如：
+  # action: { pose: { source: state } }
+  # timing: { history_steps: 2, action_horizon: 50 }
 
 model:
-  type: pi05
-  pretrained_path: gs://openpi-assets/checkpoints/pi05_base/params
-  discrete_state_input: true
-  # 简写：full | vlm_lora | llm_lora | action_only | low_mem，或三模块展开覆写。
-  finetuning: vlm_lora
+  type: pi05                     # 模型类型（OpenPI G2 入口仅支持 pi05，实验 YAML 通常可省略）
+  pretrained_path: gs://openpi-assets/checkpoints/pi05_base/params  # 预训练权重路径（支持本地目录或 gs://）
+  discrete_state_input: true     # 是否将状态编进 prompt；状态维数 > 32（如多帧历史）时必须为 true
+  # 预设见 configs/finetuning_preset/（完整字段见 preset.example.yaml）：
+  #   all_full | vlm_lora_action_full | llm_lora_action_full | action_full | all_lora，或自定义 .yaml 路径
+  # 局部覆写：{ preset: vlm_lora_action_full, vision: { lora: { rank: 32 } }, language: { mode: frozen } }
+  finetuning: vlm_lora_action_full
 
 training:
-  batch_size: 8
-  steps: 50000
-  seed: 42
-  num_workers: 4
-  smoke: false
+  batch_size: 8                  # 全局 batch size（须能被可见 GPU 的数据并行组数整除）
+  steps: 50000                   # 目标总步数（续训时是总步数而非增量，须大于 warmup_steps）
+  seed: 42                       # 随机种子（非负整数）
+  num_workers: 4                 # 数据加载进程数（非负整数，通常在 local.yaml 按机器 CPU 调整）
+  smoke: false                   # 短跑开关（true 时 batch=1、20 步并走独立名；日常推荐用 CLI --smoke）
   lr_schedule:
-    peak_lr: 2.5e-05
-    warmup_steps: 1000
-    decay_steps: null
-    decay_lr: 2.5e-06
-  save_interval: 5000
-  keep_period: 5000
-  log_interval: 50
+    peak_lr: 2.5e-05             # 余弦调度峰值学习率（正数）
+    warmup_steps: 1000           # 线性预热步数（非负整数）
+    decay_steps: null            # 余弦衰减总步数；null = 自动跟随 training.steps
+    decay_lr: 2.5e-06            # 余弦衰减终值学习率（正数）
+  save_interval: 5000            # 每隔多少步保存一次 checkpoint（正整数）
+  keep_period: 5000              # 步数能被此值整除的 checkpoint 长期保留；null 仅保留最新
+  log_interval: 50               # 每隔多少步打印/记录一次指标（正整数）
 
-# === 低频运维默认（日常在 local.yaml 或 CLI 覆写）===
+# === 低频运维默认（日常在 configs/local.yaml 或 CLI 覆写）===
 runtime:
-  gpus: [0]
-  fsdp_devices: 1
-  mem_fraction: 0.9
+  gpus: [0]                      # 可见 GPU 编号列表（若已设 CUDA_VISIBLE_DEVICES 环境变量则环境变量优先）
+  fsdp_devices: 1                # FSDP 分片使用的卡数（正整数）
+  mem_fraction: 0.9              # JAX 显存预占比例，范围 (0, 1]（XLA_PYTHON_CLIENT_MEM_FRACTION 优先）
 
 checkpoints:
-  base_dir: ./runs
-  assets_dir: ./.cache/g2/norm
-  resume: false
-  overwrite: false
+  base_dir: ./runs               # 实验输出与 checkpoint 根目录（runs/<experiment.name>）
+  assets_dir: ./.cache/g2/norm   # 归一化统计量共享缓存目录
+  resume: false                  # 是否从同名实验最新完整 checkpoint 续训（日常推荐 CLI --resume / --run）
+  overwrite: false               # true 会删除同名实验的全部已有权重（resume: true 时自动置 false）
 
 logging:
   wandb:
-    mode: auto
-    project: G2_openpi
+    mode: auto                   # W&B 模式：auto（已登录则上报）| on | off
+    project: G2_openpi           # W&B 项目名

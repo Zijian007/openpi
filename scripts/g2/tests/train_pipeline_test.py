@@ -52,7 +52,7 @@ def write_resume_checkpoint(root, settings, step=1400, extra_args=()):
     (checkpoint / "assets" / g2_config.CHECKPOINT_CONFIG).write_text(yaml.safe_dump({
         "settings": g2_config.public_settings(settings), "extra_args": list(extra_args),
     }))
-    norm = checkpoint / "assets" / settings["data"]["repo_id"] / "norm_stats.json"
+    norm = checkpoint / "assets" / g2_config.asset_id(settings) / "norm_stats.json"
     norm.parent.mkdir(parents=True, exist_ok=True)
     norm.write_text('{"norm_stats": {}}')
     return checkpoint
@@ -173,7 +173,7 @@ def test_dry_run_does_not_check_data_or_launch_children():
         patch("train_pipeline._run_command") as run,
         redirect_stdout(out),
     ):
-        main(["--no-resume", "--dry-run", "--repo-id", "does/not/exist"])
+        main(["--no-resume", "--dry-run", "--data-path", "does/not/exist"])
     check.assert_not_called()
     run.assert_not_called()
     assert "does/not/exist" in out.getvalue()
@@ -274,7 +274,7 @@ def test_shell_custom_yaml_preview_from_outside_repo(tmp_path, config_style):
 def test_dataset_check_uses_cli_resolved_path_and_camera_selection(tmp_path):
     config = tmp_path / "head.yaml"
     config.write_text("data:\n  cameras: [head_color]\n")
-    settings = resolve(["--config", str(config), "--data-root", str(tmp_path), "--repo-id", "other/dataset"])
+    settings = resolve(["--config", str(config), "--data-root", str(tmp_path), "--data-path", "other/dataset"])
     meta = tmp_path / "other/dataset/meta"
     meta.mkdir(parents=True)
     features = {name: {} for name in ("state.pose", "action.pose", "observation.images.head_color")}
@@ -303,7 +303,7 @@ def test_normalize_child_status(return_code, expected):
 )
 def test_dataset_contract_rejects_incompatible_declarations(tmp_path, field, value):
     settings = resolve(["--data-root", str(tmp_path)])
-    meta = tmp_path / settings["data"]["repo_id"] / "meta"
+    meta = tmp_path / settings["data"]["path"] / "meta"
     meta.mkdir(parents=True)
     info = {
         "codebase_version": "v2.1",
@@ -339,7 +339,7 @@ def test_dynamic_parent_in_either_pose_group_requires_recorded_transform(tmp_pat
     )
     settings = resolve(["--config", str(config), "--data-root", str(tmp_path)])
     settings["data"]["cameras"] = ["head_color"]
-    meta = tmp_path / settings["data"]["repo_id"] / "meta"
+    meta = tmp_path / settings["data"]["path"] / "meta"
     meta.mkdir(parents=True)
     features = {name: {} for name in ("state.pose", "action.pose", "observation.images.head_color")}
     info = {"codebase_version": "v2.1", "features": features, "fps": 30.0}
@@ -383,7 +383,7 @@ def test_resume_checks_freezing_and_only_active_lora_settings(
     checkpoint.mkdir(parents=True)
     write_resume_checkpoint(checkpoint, previous)
     norm = (
-        g2_config.normalization_cache_dir(settings) / settings["data"]["repo_id"] / "norm_stats.json"
+        g2_config.normalization_cache_dir(settings) / g2_config.asset_id(settings) / "norm_stats.json"
     )
     norm.parent.mkdir(parents=True)
     norm.write_text("{}")
@@ -436,7 +436,7 @@ def test_resume_rejects_changed_branch_semantics_before_launching_worker(tmp_pat
     root.mkdir(parents=True)
     write_resume_checkpoint(root, settings)
     norm = (
-        g2_config.normalization_cache_dir(settings) / settings["data"]["repo_id"] / "norm_stats.json"
+        g2_config.normalization_cache_dir(settings) / g2_config.asset_id(settings) / "norm_stats.json"
     )
     norm.parent.mkdir(parents=True)
     norm.write_text("{}")
@@ -458,7 +458,7 @@ def test_resume_rejects_changed_branch_semantics_before_launching_worker(tmp_pat
 def test_branch_changes_invalidate_normalization_cache(tmp_path, override):
     args = ["--no-resume", "--assets-base-dir", str(tmp_path), "--norm", "auto"]
     settings = resolve(args)
-    norm = g2_config.normalization_cache_dir(settings) / settings["data"]["repo_id"] / "norm_stats.json"
+    norm = g2_config.normalization_cache_dir(settings) / g2_config.asset_id(settings) / "norm_stats.json"
     norm.parent.mkdir(parents=True)
     norm.write_text("{}")
     norm.with_name("g2_norm_config.yaml").write_text(yaml.safe_dump(g2_config.normalization_signature(settings)))
@@ -501,7 +501,7 @@ def test_resume_missing_assets_never_launches(resume_experiment, missing):
     args, settings, checkpoint = resume_experiment
     target = {
         "configuration": checkpoint / "assets" / g2_config.CHECKPOINT_CONFIG,
-        "statistics": checkpoint / "assets" / settings["data"]["repo_id"] / "norm_stats.json",
+        "statistics": checkpoint / "assets" / g2_config.asset_id(settings) / "norm_stats.json",
         "complete checkpoint": checkpoint / "params/_METADATA",
     }[missing]
     target.unlink()
@@ -539,8 +539,8 @@ def test_resume_loads_checkpoint_stats_not_shared_assets(resume_experiment):
     from openpi.adapters.g2.resume import resolve_resume
     from openpi.shared import normalize
     _, settings, checkpoint = resume_experiment
-    shared = g2_config.normalization_cache_dir(settings) / settings["data"]["repo_id"]
-    for path, mean in ((shared, 99.), (checkpoint / "assets" / settings["data"]["repo_id"], 1.)):
+    shared = g2_config.normalization_cache_dir(settings) / g2_config.asset_id(settings)
+    for path, mean in ((shared, 99.), (checkpoint / "assets" / g2_config.asset_id(settings), 1.)):
         normalize.save(path, {"state": normalize.NormStats(mean=np.array([mean]), std=np.array([1.]))})
     resolved, extra, selected, state_config = resolve_resume(settings, (), checkpoint.parent)
     cfg = g2_config.build_train_config(resolved, extra, resume_checkpoint=selected, resume_training=state_config)

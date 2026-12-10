@@ -17,7 +17,7 @@ policy:
 
 model:
   finetuning:
-    preset: vlm_lora
+    preset: vlm_lora_action_full
     vision:
       lora: { rank: 32 }
     language:

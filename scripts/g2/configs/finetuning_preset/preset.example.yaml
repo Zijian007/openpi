@@ -1,0 +1,31 @@
+# OpenPI Finetuning Preset 完整字段参考示例（复制为 <name>.yaml 后按需修改）。
+# 规则速查：
+#   - 必须包含 vision / language / action_expert 三个模块，且至少一个模块 mode != frozen。
+#   - mode: full（全参）| lora（低秩微调）| frozen（冻结）。
+#   - mode 为 lora 时可写 lora 子块；省略的子键按内置默认补齐。
+#   - vision.lora.targets 仅支持 [attention]；language / action_expert 支持 [attention] 或 [attention, ffn]。
+
+vision:
+  mode: lora                   # full | lora | frozen
+  lora:
+    rank: 16                   # 正整数
+    alpha: 16.0                # 正有限浮点数
+    targets: [attention]       # vision 仅支持 [attention]
+    rslora: false              # true | false
+
+language:
+  mode: lora                   # full | lora | frozen
+  lora:
+    rank: 16                   # 正整数
+    alpha: 16.0                # 正有限浮点数
+    targets: [attention, ffn]  # [attention] | [attention, ffn]
+    rslora: false              # true | false
+
+action_expert:
+  mode: full                   # full | lora | frozen
+  # mode 为 lora 时可展开：
+  # lora:
+  #   rank: 32
+  #   alpha: 32.0
+  #   targets: [attention, ffn]
+  #   rslora: false

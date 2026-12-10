@@ -14,7 +14,7 @@ from openpi.adapters.g2.training_config import to_native
 def source():
     return {
         "experiment": {"name": "test", "arm": "right"},
-        "data": {"root": "data", "repo_id": "org/task", "cameras": None},
+        "data": {"root": "data", "path": "org/task", "cameras": None},
         "policy": {"timing": {"action_horizon": 50}},
         "model": {"type": "pi05", "pretrained_path": "base"},
         "training": {

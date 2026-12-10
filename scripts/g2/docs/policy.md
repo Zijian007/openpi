@@ -16,4 +16,4 @@ State 同时启用两支时，各历史时刻按 pose → joint 拼接，再按�
 
 ## 与 lerobot-finetune
 
-两边的 G2 字段路径相同：`experiment.arm`、`data.root/repo_id/cameras`、`policy.state/action/timing`。LeRobot 用 `adapter: {type: g2}` 启用适配，模型和训练字段在 `lerobot`；OpenPI 模型和训练字段保持现有结构。`policy` 块可直接复制。LeRobot 从模型读取预测长度；OpenPI 必须在 YAML 写 `policy.timing.action_horizon`。当前 OpenPI 读 LeRobot v2.1，lerobot-finetune 读 v3，复制配置时选对应数据目录。
+两边的 G2 字段路径相同：`experiment.arm`、`data.path/sources/cameras`、`policy.state/action/timing`。LeRobot 用 `adapter: {type: g2}` 启用适配，模型和训练字段在 `lerobot`；OpenPI 模型和训练字段保持现有结构。`policy` 块可直接复制。LeRobot 从模型读取预测长度；OpenPI 必须在 YAML 写 `policy.timing.action_horizon`。当前 OpenPI 读 LeRobot v2.1，lerobot-finetune 读 v3，复制配置时选对应数据目录。
