@@ -2,16 +2,29 @@
 
 import copy
 import dataclasses
+import logging
 from pathlib import Path
+from typing import Any
 
 from g2_policy_protocol.processing.encoding import ActionCodec
+import jax.numpy as jnp
 from openpi_client import base_policy
 
+from openpi import transforms as native_transforms
+from openpi.adapters.g2 import bundle as g2_bundle
 from openpi.adapters.g2 import config as g2_config
+from openpi.adapters.g2 import transforms as g2_transforms
 from openpi.adapters.g2.data import LeRobotG2DataConfig
+from openpi.models import model as _model
+from openpi.models import tokenizer as _tokenizer
+from openpi.models.rtc import RTCConfig
+from openpi.policies import policy as native_policy
 from openpi.policies import policy_config as native_policy_config
 from openpi.policies.policy import PolicyRecorder
 from openpi.shared import download
+from openpi.shared import normalize
+
+logger = logging.getLogger(__name__)
 
 
 class G2Policy(base_policy.BasePolicy):
@@ -48,12 +61,124 @@ class G2Policy(base_policy.BasePolicy):
         return context
 
 
+def _build_policy_metadata(
+    policy_settings: dict[str, Any],
+    *,
+    arm: str,
+    cameras: tuple[str, ...],
+    base_metadata: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], int]:
+    action_dim, wire_dim = ActionCodec(policy_settings, arm).dimensions
+    timing = policy_settings["timing"]
+    metadata = {
+        **(base_metadata or {}),
+        "backend": "openpi",
+        "robot": "g2",
+        "arm": arm,
+        "action_dim": wire_dim,
+        "model_action_dim": action_dim,
+        "action_horizon": timing["action_horizon"],
+        "policy_hz": timing["sample_hz"] / timing["stride_steps"],
+        "policy_contract": copy.deepcopy(policy_settings),
+        "required_cameras": list(g2_config.cameras_for_arm(arm, cameras)),
+        "requires_joint_state": g2_config.needs_joint_state(policy_settings),
+        "requires_prompt": True,
+    }
+    return metadata, action_dim
+
+
+def _resolve_bundle_tokenizer_path(bundle_dir: Path, manifest: dict[str, Any]) -> Path | None:
+    rel = manifest.get("tokenizer")
+    if not rel:
+        return None
+    candidate = bundle_dir / rel
+    if candidate.is_file():
+        return candidate
+    logger.warning(
+        "Bundled tokenizer %s not found; falling back to default OpenPI tokenizer cache.",
+        candidate,
+    )
+    return None
+
+
+def _create_policy_from_bundle(
+    bundle_dir: Path,
+    *,
+    repack_transforms: native_transforms.Group | None = None,
+    sample_kwargs: dict[str, Any] | None = None,
+    default_prompt: str | None = None,
+    norm_stats: dict[str, native_transforms.NormStats] | None = None,
+    pytorch_device: str | None = None,
+    rtc_config: RTCConfig | None = None,
+) -> G2Policy:
+    """Restore a G2Policy purely from a deploy bundle, without constructing TrainConfig."""
+    del pytorch_device  # G2 Pi05 bundles are JAX checkpoints.
+    manifest = g2_bundle.read_manifest(bundle_dir)
+    model_config = g2_bundle.build_model_config_from_manifest(manifest)
+    if rtc_config is not None and model_config.model_type not in (_model.ModelType.PI0, _model.ModelType.PI05):
+        raise ValueError("RTC requires a Pi0/Pi05 flow policy")
+
+    arm = manifest["arm"]
+    cameras = tuple(manifest["cameras"])
+    policy_settings = copy.deepcopy(manifest["policy"])
+    image_h, image_w = manifest["image_size"]
+    input_layout = manifest["model"]["input_layout"]
+
+    metadata, action_dim = _build_policy_metadata(policy_settings, arm=arm, cameras=cameras)
+
+    logger.info("Loading G2 deploy bundle from %s...", bundle_dir)
+    model = model_config.load(_model.restore_params(bundle_dir / "params", dtype=jnp.bfloat16))
+    loaded_norm_stats = norm_stats if norm_stats is not None else normalize.load(bundle_dir)
+    use_quantile_norm = model_config.model_type != _model.ModelType.PI0
+    tokenizer_path = _resolve_bundle_tokenizer_path(bundle_dir, manifest)
+
+    repack = repack_transforms or native_transforms.Group()
+    tokenizer = _tokenizer.PaligemmaTokenizer(model_config.max_token_len, tokenizer_path=tokenizer_path)
+
+    policy = native_policy.Policy(
+        model,
+        transforms=[
+            *repack.inputs,
+            native_transforms.InjectDefaultPrompt(default_prompt),
+            g2_transforms.G2Inputs(
+                policy=policy_settings,
+                arm=arm,
+                cameras=cameras,
+                input_layout=input_layout,
+            ),
+            native_transforms.Normalize(loaded_norm_stats, use_quantiles=use_quantile_norm),
+            native_transforms.ResizeImages(image_h, image_w),
+            native_transforms.TokenizePrompt(
+                tokenizer,
+                discrete_state_input=model_config.discrete_state_input,
+            ),
+            native_transforms.PadStatesAndActions(model_config.action_dim),
+        ],
+        output_transforms=[
+            native_transforms.Unnormalize(loaded_norm_stats, use_quantiles=use_quantile_norm),
+            g2_transforms.G2Outputs(action_dim=action_dim),
+            *repack.outputs,
+        ],
+        sample_kwargs=sample_kwargs,
+        metadata=metadata,
+        is_pytorch=False,
+        rtc_config=rtc_config,
+    )
+    return G2Policy(policy, policy_settings)
+
+
 def create_trained_policy(checkpoint_dir, **kwargs) -> G2Policy:
-    """Restore a training snapshot, then let native OpenPI load weights and transforms."""
+    """Restore a G2 policy from either a deploy bundle or a legacy training checkpoint."""
     checkpoint_dir = Path(download.maybe_download(str(checkpoint_dir)))
+    if g2_bundle.is_deploy_bundle(checkpoint_dir):
+        return _create_policy_from_bundle(checkpoint_dir, **kwargs)
+
     snapshot = checkpoint_dir / "assets" / g2_config.CHECKPOINT_CONFIG
     if not snapshot.is_file():
-        raise ValueError("G2 serving requires the checkpoint assets/g2_train_config.yaml snapshot")
+        raise ValueError(
+            f"G2 serving requires either {g2_bundle.MANIFEST_FILENAME} (deploy bundle) "
+            f"or assets/{g2_config.CHECKPOINT_CONFIG} (training checkpoint) in {checkpoint_dir}"
+        )
     payload = g2_config.read_yaml(snapshot)
     train_config = g2_config.build_train_config(
         g2_config.normalize_settings(payload["settings"]),
@@ -65,17 +190,12 @@ def create_trained_policy(checkpoint_dir, **kwargs) -> G2Policy:
 
     arm = train_config.data.arm
     settings = copy.deepcopy(train_config.data.policy)
-    action_dim, wire_dim = ActionCodec(settings, arm).dimensions
-    metadata = {
-        **(train_config.policy_metadata or {}),
-        "arm": arm,
-        "action_dim": wire_dim,
-        "model_action_dim": action_dim,
-        "policy_contract": settings,
-        "required_cameras": list(g2_config.cameras_for_arm(arm, train_config.data.cameras)),
-        "requires_joint_state": g2_config.needs_joint_state(settings),
-        "requires_prompt": True,
-    }
+    metadata, _ = _build_policy_metadata(
+        settings,
+        arm=arm,
+        cameras=train_config.data.cameras,
+        base_metadata=train_config.policy_metadata,
+    )
     configured = dataclasses.replace(
         train_config,
         policy_metadata=metadata,

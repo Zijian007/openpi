@@ -36,8 +36,41 @@ bash scripts/g2/deploy/smoke_infer_client.sh   # 端口对齐 configs/deploy/g2_
 
 | 脚本 | 作用 |
 |------|------|
-| `deploy/serve_policy.sh` | 读取部署 YAML 后调用 G2 专属 server（默认 warmup） |
+| `deploy/export_checkpoint.sh` | 从训练 checkpoint 导出干净、可离线跨机复制的部署包（剔除 `train_state/` 与训练路径配置） |
+| `deploy/serve_policy.sh` | 读取部署 YAML 后调用 G2 专属 server（默认 warmup），同时支持导出包与原训练 checkpoint |
 | `deploy/smoke_infer_client.sh` | 假观测 round-trip |
+
+## 导出干净部署包（跨 GPU 机推荐）
+
+训练目录 `runs/<exp>/checkpoints/<step>/` 包含约 3.2 GB 的优化器状态 `train_state/` 及训练侧路径快照。需要复制到其他 GPU 机器部署时，推荐先导出干净的部署包：
+
+```bash
+# 按实验目录自动选取最新完整 checkpoint，默认导出到 runs/<exp>/exports/step_<step>
+bash scripts/g2/deploy/export_checkpoint.sh --run runs/<experiment.name>
+
+# 或指定具体 step 与输出目录
+bash scripts/g2/deploy/export_checkpoint.sh \
+  --checkpoint runs/<experiment.name>/checkpoints/30000 \
+  --output /path/to/my_bundle
+```
+
+导出目录结构（`g2_openpi_deploy_v1`）完全自包含，无需训练数据、无需外网下载 tokenizer：
+
+```text
+step_30000/
+├── policy_manifest.yaml             # 纯推理配置（不含 data.path / training / wandb）
+├── norm_stats.json                  # 平铺在根目录
+├── params/                          # 仅推理权重（不含 train_state/）
+└── tokenizer/
+    └── paligemma_tokenizer.model    # 离线 tokenizer（传 --no-tokenizer 可跳过）
+```
+
+将该目录整目录复制到目标 GPU 机器后，直接指向它启动即可：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 bash scripts/g2/deploy/serve_policy.sh \
+  --policy.dir /path/to/step_30000
+```
 
 域控：`start_openpi_pi05_infer.sh`（`openpi_pi05_client`）。详见 [openpi-pi05-deploy-g2.md](../../../../g2_wzj_docs/ops/ml/openpi-pi05-deploy-g2.md)。
 
