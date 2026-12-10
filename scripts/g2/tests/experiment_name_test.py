@@ -35,23 +35,30 @@ def resolve(config, root, *flags):
     return _resolve(args)
 
 
-def test_auto_name_uses_config_stem_and_resolved_arm(experiment):
+def test_auto_name_uses_presets_arm_and_training_scale(experiment):
     config, root = experiment
     settings = resolve(config, root, "--arm", "left")
-    assert settings["experiment"]["name"] == "chapai_layer3_left_spose_abs_apose_dcomp_20261031_1430_v01"
+    assert settings["experiment"]["name"] == (
+        "20261031_Sing_TeaPi_left_pi05_vlm_lora_action_full_pose_base_comp_bs8_50k_v01"
+    )
     assert not root.exists()
+
+    # Overriding a module mode via CLI reflects actual modes instead of stale preset name.
+    custom_mode = resolve(config, root, "--language-mode", "frozen")
+    assert custom_mode["experiment"]["name"] == (
+        "20261031_Sing_TeaPi_right_pi05_vlora_lfrozen_afull_pose_base_comp_bs8_50k_v01"
+    )
 
 
 def test_template_versions_skip_existing_runs_and_preview_does_not_reserve(experiment):
     config, root = experiment
-    template = "chapai_{arm}_{state}_{action}_{date}_{version}"
+    template = "{date}_{task}_{arm}_{state}_{action}_{version}"
     for version in (1, 3):
-        (root / f"chapai_right_spose_abs_apose_dcomp_20261031_1430_v{version:02d}").mkdir(parents=True)
-    (root / "chapai_right_spose_abs_apose_dcomp_20261030_1429_v99").mkdir()
-    (root / "chapai_right_spose_abs_apose_dcomp_20261031_1429_v99").mkdir()
-    (root / "chapai_right_spose_abs_apose_dcomp_20261031_v99").mkdir()
+        (root / f"20261031_ChaPai_layer3_right_spose_abs_apose_dcomp_v{version:02d}").mkdir(parents=True)
+    (root / "20261030_ChaPai_layer3_right_spose_abs_apose_dcomp_v99").mkdir()
+    (root / "20261031_ChaPai_layer3_left_spose_abs_apose_dcomp_v99").mkdir()
     second = resolve(config, root, "--exp-name", template)
-    assert second["experiment"]["name"] == "chapai_right_spose_abs_apose_dcomp_20261031_1430_v04"
+    assert second["experiment"]["name"] == "20261031_ChaPai_layer3_right_spose_abs_apose_dcomp_v04"
     assert resolve(config, root, "--exp-name", template)["experiment"] == second["experiment"]
     assert not (root / second["experiment"]["name"]).exists()
 
@@ -94,7 +101,7 @@ def test_dry_run_prints_concrete_name_without_writing_or_training(experiment, ca
     with patch("train_pipeline._check_dataset") as check, patch("train_pipeline._run_command") as run:
         main(["--config", str(config), "--checkpoint-base-dir", str(root), "--dry-run"])
     output = capsys.readouterr().out
-    assert "name: chapai_layer3_right_spose_abs_apose_dcomp_20261031_1430_v01" in output
+    assert "name: 20261031_Sing_TeaPi_right_pi05_vlm_lora_action_full_pose_base_comp_bs8_50k_v01" in output
     assert "name: auto" not in output
     assert not root.exists()
     check.assert_not_called()

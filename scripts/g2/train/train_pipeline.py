@@ -46,22 +46,96 @@ def _space_name(policy: dict, group: str) -> str:
     return "_".join(parts)
 
 
-def _resolve_experiment_name(settings: dict, config_path: Path) -> str:
+def _slug(text: str) -> str:
+    return re.sub(r"[^\w-]+", "_", text).strip("_")
+
+
+def _format_steps(steps: int | None) -> str:
+    if steps is None:
+        return ""
+    if steps >= 1000 and steps % 1000 == 0:
+        return f"{steps // 1000}k"
+    return str(steps)
+
+
+def _dataset_name(data: dict, layers: dict[str, str | None] | None) -> str:
+    preset_path = (layers or {}).get("dataset_preset")
+    if preset_path:
+        return _slug(Path(preset_path).stem)
+    if "sources" in data:
+        return f"mix{len(data['sources'])}"
+    raw_path = data.get("path", "")
+    path = Path(raw_path)
+    label = path.parent.name if path.name.lower().startswith("lerobot_v") and path.parent.name else path.name
+    return _slug(label) or "dataset"
+
+
+def _finetuning_name(settings: dict, layers: dict[str, str | None] | None) -> str:
+    modes = g2_config.finetuning_modes(settings)
+    preset_path = (layers or {}).get("finetuning_preset")
+    if preset_path:
+        preset_file = Path(preset_path)
+        if preset_file.is_file():
+            preset_raw = g2_config.read_yaml(preset_file)
+            preset_modes = {
+                module: preset_raw[module]["mode"]
+                for module in ("vision", "language", "action_expert")
+                if isinstance(preset_raw.get(module), dict) and "mode" in preset_raw[module]
+            }
+            if preset_modes == modes:
+                return _slug(preset_file.stem)
+    return f"v{modes['vision']}_l{modes['language']}_a{modes['action_expert']}"
+
+
+def _resolve_experiment_name(
+    settings: dict,
+    config_path: Path,
+    layers: dict[str, str | None] | None = None,
+) -> str:
     template = settings["experiment"]["name"]
-    if template == "auto":
-        template = "{task}_{arm}_{state}_{action}_{date}_{version}"
-    if "{" not in template and "}" not in template:
+    is_auto = template == "auto"
+    if not is_auto and "{" not in template and "}" not in template:
         return template
     if settings["checkpoints"]["resume"]:
         raise ValueError("Resume requires an explicit experiment.name; pass the generated name with --exp-name")
+    policy = settings["policy"]
+    state_name = _space_name(policy, "state")
+    action_name = _space_name(policy, "action")
+    history = str(policy["timing"]["history_steps"])
+    policy_preset_path = (layers or {}).get("policy_preset")
+    policy_name = (
+        _slug(Path(policy_preset_path).stem) if policy_preset_path else f"{state_name}_{action_name}_h{history}"
+    )
+    train = settings["training"]
     values = {
-        "task": re.sub(r"[^\w-]+", "_", config_path.stem.lower()).strip("_"),
+        "date": dt.datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y%m%d"),
+        "task": _slug(config_path.stem),
+        "dataset": _dataset_name(settings["data"], layers),
         "arm": settings["experiment"]["arm"],
-        "state": _space_name(settings["policy"], "state"),
-        "action": _space_name(settings["policy"], "action"),
-        "date": dt.datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y%m%d_%H%M"),
+        "model": "pi05",
+        "finetuning": _finetuning_name(settings, layers),
+        "policy": policy_name,
+        "state": state_name,
+        "action": action_name,
+        "history": history,
+        "batch": str(train["batch_size"]),
+        "steps": _format_steps(train["num_train_steps"]),
+        "lr": f"{train['peak_lr']:g}",
         "version": "v01",
     }
+    if is_auto:
+        parts = [
+            "{date}",
+            "{dataset}",
+            "{arm}",
+            "{model}",
+            *(["{finetuning}"] if values["finetuning"] else []),
+            "{policy}",
+            *(["bs{batch}"] if values["batch"] else []),
+            *(["{steps}"] if values["steps"] else []),
+            "{version}",
+        ]
+        template = "_".join(parts)
     try:
         tokens = list(Formatter().parse(template))
         for _, field, format_spec, conversion in tokens:
@@ -70,7 +144,7 @@ def _resolve_experiment_name(settings: dict, config_path: Path) -> str:
     except ValueError as error:
         raise ValueError(f"Invalid experiment.name template: {error}") from error
     if any(field == "version" for _, field, _, _ in tokens):
-        # Match only runs from this template and start minute.
+        # Match only runs from this template and start date.
         pattern = "".join(
             re.escape(literal)
             + (r"v(\d+)" if field == "version" else re.escape(values[field]) if field is not None else "")
@@ -184,7 +258,7 @@ def _resolve_with_layers(args):
         settings[section][key] = str(resolve_under_project(settings[section][key]))
     if "://" not in settings["model"]["params_path"]:
         settings["model"]["params_path"] = str(resolve_under_project(settings["model"]["params_path"]))
-    settings["experiment"]["name"] = _resolve_experiment_name(settings, args.config)
+    settings["experiment"]["name"] = _resolve_experiment_name(settings, args.config, layers=layers)
     return settings, layers
 
 

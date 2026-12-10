@@ -99,32 +99,26 @@ bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/my_experimen
 
 ### 自动实验名称
 
-`experiment.name: auto` 按 `<配置文件名>_<arm>_<state>_<action>_<日期>_<版本>` 生成名称。
-也可以只固定任务前缀，其余从最终生效的 policy 和选臂自动填入：
+`experiment.name: auto` 按 `{date}_{dataset}_{arm}_{model}_{finetuning}_{policy}_bs{batch}_{steps}_{version}` 生成名称（按天排在最前，直接复用三套 preset 名）。
+也可以自定义模板，自由组合以下占位符：
 
 ```yaml
 experiment:
-  name: chapai_layer3_{arm}_{state}_{action}_{date}_{version}
+  name: "{date}_{dataset}_{arm}_{finetuning}_{version}"
   arm: right
 ```
 
-例如 `chapai_layer3_right_spose_abs_apose_dcomp_20261031_1430_v01`。
-占位符为 `{task}`（不带扩展名的配置文件名，小写）、`{arm}`、`{state}`、`{action}`、
-`{date}`（Asia/Taipei 的启动时间，YYYYMMDD_HHMM）、`{version}`（v01 起）。
-位姿/关节分别用 `pose/joint`；绝对值用 `abs`，分量差用 `dcomp`，SE(3) 差用 `dse3`，
-同时启用多个状态分支时拼接它们的名称。
-名称只概括状态和动作表示，坐标、参考、旋转编码和时序等完整语义仍保存在 YAML 快照中。
+例如 `20261210_layer3_mixed_both_pi05_all_full_pose_arm_base_rel_se3_bs64_20k_v01`。
+可用占位符：`{date}`（Asia/Taipei `YYYYMMDD`）、`{dataset}`（`dataset_preset` 名或数据目录名 / `mix<N>`）、`{task}`（配置文件名）、`{arm}`、`{model}`、`{finetuning}`（`finetuning_preset` 名或实际模块模式）、`{policy}`（`policy_preset` 名或 `{state}_{action}_h{history}`）、`{state}`、`{action}`、`{history}`、`{batch}`、`{steps}`、`{lr}`、`{version}`（当天同模板自 `v01` 起递增）。
 
-版本号按同一实验根目录、同一模板和启动分钟下已有名称的最大版本递增，模型微调模式变化也不会覆盖同名实验。
+版本号按同一实验根目录、同一模板和同一天已有名称的最大版本递增。
 `--dry-run` 仅预览，不创建或预留目录；并发启动同一模板时应通过 `--exp-name` 指定不同名称。
-生成后的完整名称会写入 checkpoint 快照和训练日志；续训须使用完整名称，避免日期或版本变化：
+生成后的完整名称会写入 checkpoint 快照和训练日志；续训直接用 `--run runs/<生成的目录名>` 或显式 `--exp-name`：
 
 ```bash
-bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml \
-  --exp-name 'chapai_layer3_{arm}_{state}_{action}_{date}_{version}' --dry-run
-# 续训示例：名称替换为实际生成的名称
-bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml \
-  --resume --exp-name chapai_layer3_right_spose_abs_apose_dcomp_20261031_1430_v01
+bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml --dry-run
+# 续训示例：名称替换为实际生成的目录名
+bash scripts/g2/train/train_pipeline.sh --run runs/20261210_layer3_mixed_both_pi05_all_full_pose_arm_base_rel_se3_bs64_20k_v01
 ```
 
 手写的固定名称保持原样。短跑仍使用独立的时间戳名称，CLI 的 `--exp-name` 可覆盖。
