@@ -22,7 +22,6 @@ scripts/g2/
 │   ├── train_pipeline.py      # 配置解析 → norm → train
 │   ├── train_pipeline.sh      # 按 train.yaml 正常训练
 │   ├── train_smoke.sh         # 20 步短跑
-│   ├── train_full.sh          # 全参微调
 │   └── compute_norm_stats.sh  # 只计算统计量
 ├── deploy/                    # 推理服务与通信检查
 │   ├── serve_policy.py
@@ -69,7 +68,7 @@ scripts/g2/
    ```
 
 部署从 checkpoint 的 `assets/g2_train_config.yaml` 恢复训练语义。`policy` 字段见 [公共配置速查](../../../g2-policy-protocol/docs/policy-config.md)；本仓库怎么覆盖 YAML、微调模块和短跑见下表。
-默认微调为 vision/language LoRA、动作专家全参；GPU/FSDP 集中在 `runtime`，模块策略在 `finetuning`，`training.smoke` 独立控制短跑；`train_full.sh` 将三个模块全部设为 full。训练字段和配置版本由本仓库维护，详见 [训练说明](docs/training.md#yaml-归属与-checkpoint)；`policy` 的状态、动作和时序语义由共享包约束。
+默认微调为 vision/language LoRA、动作专家全参；GPU/FSDP 集中在 `runtime`，微调策略通过 `model.finetuning`（预设见 `configs/finetuning_preset/`）选择，`training.smoke` 独立控制短跑。训练字段和配置版本由本仓库维护，详见 [训练说明](docs/training.md#yaml-归属与-checkpoint)；`policy` 的状态、动作和时序语义由共享包约束。
 
 ## 使用文档
 

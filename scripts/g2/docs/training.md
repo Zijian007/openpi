@@ -150,10 +150,9 @@ bash scripts/g2/train/train_pipeline.sh --run runs/Chapai_layer3_right --steps 1
 
 bash scripts/g2/train/train_smoke.sh
 bash scripts/g2/train/train_pipeline.sh
-CUDA_VISIBLE_DEVICES=0,1 bash scripts/g2/train/train_full.sh   # YAML 先设 runtime.fsdp_devices: 2
 ```
 
-`train_pipeline.sh` 按 YAML 训练；`train_smoke.sh` 打开短跑；`train_full.sh` 把 vision/language/action_expert 全设为 full；`compute_norm_stats.sh` 只算统计量。四个入口都接受 `--config PATH`。新实验默认不覆盖已有目录。
+`train_pipeline.sh` 按 YAML 训练（全参微调在 YAML 设 `model.finetuning: all_full`）；`train_smoke.sh` 打开短跑；`compute_norm_stats.sh` 只算统计量。三个入口都接受 `--config PATH`。新实验默认不覆盖已有目录。
 
 启用 W&B 在线记录时，入口在计算 norm stats、创建 checkpoint 目录和加载模型前，先用只读账号查询检查服务连接与登录，整个检查最多等待 20 秒，不创建测试 run。失败立即退出，提示检查当前终端（尤其 tmux）的代理变量和 W&B 登录；通过后才继续。`--dry-run`、`--norm-only`、关闭 W&B 或使用离线模式时跳过联网检查。
 

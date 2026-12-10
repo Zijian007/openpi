@@ -185,7 +185,6 @@ def test_dry_run_does_not_check_data_or_launch_children():
         ("train_pipeline.sh", [], None),
         ("train_pipeline.sh", [], "scripts/g2/configs/selected experiment.yaml"),
         ("train_smoke.sh", ["--smoke"], None),
-        ("train_full.sh", ["--vision-mode", "full", "--language-mode", "full", "--action-expert-mode", "full"], None),
         ("compute_norm_stats.sh", ["--norm-only"], None),
     ],
 )
