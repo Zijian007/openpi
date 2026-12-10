@@ -235,6 +235,7 @@ def _run_stage(stage: str, snapshot: Path):
         tuple(payload["extra_args"]),
         resume_checkpoint=Path(payload["resume_checkpoint"]) if payload.get("resume_checkpoint") else None,
         resume_training=payload.get("training_state_config"),
+        saved_asset_id=payload.get("asset_id"),
     )
     # scripts/ contains the official entrypoints, without needing to be a package.
     sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
@@ -375,7 +376,11 @@ def main(argv: list[str] | None = None) -> None:
         from openpi.adapters.g2.resume import resolve_resume
 
         settings, extra_args, resume_checkpoint, resume_training = resolve_resume(settings, extra_args, ckpt_dir)
-        norm_path = resume_checkpoint / "assets" / g2_config.asset_id(settings) / "norm_stats.json"
+        saved_asset = (
+            g2_config.read_yaml(resume_checkpoint / "assets" / g2_config.CHECKPOINT_CONFIG).get("asset_id")
+            or g2_config.asset_id(settings)
+        )
+        norm_path = resume_checkpoint / "assets" / saved_asset / "norm_stats.json"
         skip_norm = True
     else:
         mode = settings["normalization"]["mode"]
@@ -388,7 +393,11 @@ def main(argv: list[str] | None = None) -> None:
         )
     payload = {"settings": g2_config.public_settings(settings), "extra_args": list(extra_args)}
     if resume_checkpoint is not None:
-        payload.update(resume_checkpoint=str(resume_checkpoint), training_state_config=resume_training)
+        payload.update(
+            resume_checkpoint=str(resume_checkpoint),
+            training_state_config=resume_training,
+            asset_id=saved_asset,
+        )
         print(f"Resume checkpoint: {resume_checkpoint} (step={resume_checkpoint.name})")
         print(
             f"Target total steps: {settings['training']['num_train_steps']}; decay_steps: {settings['training']['decay_steps']}"

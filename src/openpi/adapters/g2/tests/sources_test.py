@@ -180,6 +180,39 @@ def test_multi_source_resume_uses_saved_asset_and_checks_identity(tmp_path, caps
         resolve_resume(changed_sources, (), checkpoint.parent)
 
 
+def test_multi_source_resume_accepts_string_source_list_and_warns_on_drift(tmp_path, capsys):
+    settings = settings_for(tmp_path)
+    settings["data"]["sources"] = [{"path": "a", "weight": "auto"}, {"path": "b", "weight": "auto"}]
+    prepare_mixture(settings, base_dir=tmp_path)
+
+    checkpoint = tmp_path / "checkpoints/1000"
+    for name in ("params", "train_state", "assets"):
+        (checkpoint / name).mkdir(parents=True)
+    (checkpoint / "_CHECKPOINT_METADATA").write_text(json.dumps({"commit_timestamp_nsecs": 1}))
+    for name in ("params", "train_state"):
+        (checkpoint / name / "_METADATA").write_text("{}")
+    (checkpoint / "assets" / g2_config.CHECKPOINT_CONFIG).write_text(
+        yaml.safe_dump({"settings": g2_config.public_settings(settings), "extra_args": []})
+    )
+    norm = checkpoint / "assets" / settings["mixture"]["asset_id"] / "norm_stats.json"
+    norm.parent.mkdir()
+    norm.write_text("{}")
+
+    shorthand = copy.deepcopy(settings)
+    shorthand["data"]["sources"] = ["a", "b"]
+    resolved, _, selected, _ = resolve_resume(shorthand, (), checkpoint.parent)
+    assert selected == checkpoint
+    assert g2_config.asset_id(resolved) == settings["mixture"]["asset_id"]
+    assert capsys.readouterr().err == ""
+
+    drifted = copy.deepcopy(shorthand)
+    drifted["mixture"]["lengths"][0] = [4]
+    drifted["mixture"]["plan"][0] = [1]
+    resolved_drifted, _, _, _ = resolve_resume(drifted, (), checkpoint.parent)
+    assert g2_config.asset_id(resolved_drifted) == settings["mixture"]["asset_id"]
+    assert "a: episodes 2->1, samples 8->4" in capsys.readouterr().err
+
+
 def test_multi_source_dry_run_reports_realized_proportions(tmp_path, capsys):
     settings = settings_for(tmp_path)
     source = g2_config.public_settings(settings)
