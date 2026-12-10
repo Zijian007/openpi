@@ -56,7 +56,9 @@ def create_trained_policy(checkpoint_dir, **kwargs) -> G2Policy:
         raise ValueError("G2 serving requires the checkpoint assets/g2_train_config.yaml snapshot")
     payload = g2_config.read_yaml(snapshot)
     train_config = g2_config.build_train_config(
-        g2_config.normalize_settings(payload["settings"]), tuple(payload["extra_args"])
+        g2_config.normalize_settings(payload["settings"]),
+        tuple(payload["extra_args"]),
+        saved_asset_id=payload.get("asset_id"),
     )
     if not isinstance(train_config.data, LeRobotG2DataConfig):
         raise ValueError("The G2 policy loader requires a G2 data adapter")

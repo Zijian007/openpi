@@ -265,3 +265,54 @@ def test_yaml_camera_selection_reaches_dataset_transforms(tmp_path, monkeypatch,
     assert sample["state"].shape == ((20,) if arm == "both" else (10,))
     assert not sample["image_mask"]["left_wrist_0_rgb"]
     assert not sample["image_mask"]["right_wrist_0_rgb"]
+
+
+def test_single_source_checkpoint_persists_asset_id_across_project_roots(tmp_path, monkeypatch):
+    import types
+
+    from openpi.adapters.g2 import data as g2_data
+    from openpi.adapters.g2 import policy as g2_policy
+    from openpi.models import model as model_lib
+    from openpi.models import pi0_config
+    from openpi.policies import policy as policy_lib
+    from openpi.training import config as config_lib
+
+    train_root = tmp_path / "machine_a/openpi"
+    deploy_root = tmp_path / "machine_b/openpi"
+    train_root.mkdir(parents=True)
+    deploy_root.mkdir(parents=True)
+
+    monkeypatch.setattr(g2_config, "PROJECT_ROOT", train_root)
+    settings = g2_config.load_settings()
+    settings["data"]["root"] = "./data"
+    settings["data"]["path"] = "vr/Sing_TeaPi/lerobot_v21"
+    expected_asset_id = g2_config.asset_id(settings)
+
+    train_config = g2_config.build_train_config(settings)
+    assert train_config.data.assets.asset_id == expected_asset_id
+    saved_yaml = train_config.checkpoint_assets[g2_config.CHECKPOINT_CONFIG]
+    saved_payload = yaml.safe_load(saved_yaml)
+    assert saved_payload["asset_id"] == expected_asset_id
+
+    checkpoint = tmp_path / "ckpt"
+    snapshot = checkpoint / "assets" / g2_config.CHECKPOINT_CONFIG
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text(saved_yaml)
+
+    # Simulate deploying the checkpoint from a different repo location on another host.
+    monkeypatch.setattr(g2_config, "PROJECT_ROOT", deploy_root)
+    assert g2_config.asset_id(settings) != expected_asset_id
+    seen_asset_ids = []
+
+    def capture_create(self, assets_dirs, model_config):
+        seen_asset_ids.append(self.assets.asset_id)
+        return config_lib.DataConfig(asset_id=self.assets.asset_id)
+
+    monkeypatch.setattr(g2_policy.download, "maybe_download", lambda path: checkpoint)
+    monkeypatch.setattr(model_lib, "restore_params", lambda *args, **kwargs: {})
+    monkeypatch.setattr(pi0_config.Pi0Config, "load", lambda *args: object())
+    monkeypatch.setattr(g2_data.LeRobotG2DataConfig, "create", capture_create)
+    monkeypatch.setattr(policy_lib, "Policy", lambda *args, **kwargs: types.SimpleNamespace(**kwargs))
+
+    g2_policy.create_trained_policy(checkpoint, norm_stats={})
+    assert seen_asset_ids == [expected_asset_id]

@@ -35,6 +35,27 @@ def _mixture_structure(mixture: dict | None) -> dict | None:
     return {key: mixture.get(key) for key in ("lengths", "plan", "proportions")}
 
 
+def _source_name(entry: str | dict) -> str:
+    return entry if isinstance(entry, str) else entry.get("name", entry["path"])
+
+
+def _data_semantics(settings: dict) -> dict:
+    sources = g2_config.resolve_sources(settings["data"], base_dir=g2_config.PROJECT_ROOT)
+    return {
+        "is_mixture": "sources" in settings["data"],
+        "sources": [
+            {
+                "name": source["name"],
+                "path": source["path"],
+                "weight": None if source["weight"] == "auto" else source["weight"],
+            }
+            for source in sources
+        ],
+        "cameras": g2_config.selected_cameras(settings),
+        "image_size": settings["data"].get("image_size"),
+    }
+
+
 def _warn_mixture_drift(old_settings: dict, current_settings: dict) -> None:
     old_lengths = old_settings["mixture"]["lengths"]
     current_lengths = current_settings["mixture"]["lengths"]
@@ -42,7 +63,7 @@ def _warn_mixture_drift(old_settings: dict, current_settings: dict) -> None:
     changes = []
     for index, (old_eps, cur_eps) in enumerate(zip(old_lengths, current_lengths, strict=True)):
         if old_eps != cur_eps:
-            name = sources[index].get("name", sources[index]["path"]) if index < len(sources) else f"source[{index}]"
+            name = _source_name(sources[index]) if index < len(sources) else f"source[{index}]"
             changes.append(
                 f"{name}: episodes {len(old_eps)}->{len(cur_eps)}, samples {sum(old_eps)}->{sum(cur_eps)}"
             )
@@ -68,7 +89,7 @@ def resolve_resume(settings, extra_args, checkpoint_dir: Path):
         differences.append("finetuning modes")
     if g2_config.model_semantics(old) != g2_config.model_semantics(comparable):
         differences.append("model settings")
-    if old["data"] != comparable["data"]:
+    if _data_semantics(old) != _data_semantics(comparable):
         differences.append("data settings")
     if (
         g2_config.policy_semantics(old) != g2_config.policy_semantics(comparable)
@@ -101,7 +122,8 @@ def resolve_resume(settings, extra_args, checkpoint_dir: Path):
         raise ValueError(f"Cannot resume with changed {', '.join(differences)}; use a new experiment.name")
     if comparable["training"]["num_train_steps"] <= int(checkpoint.name):
         raise ValueError(f"Target num_train_steps must exceed checkpoint step {checkpoint.name}")
-    norm_path = checkpoint / "assets" / g2_config.asset_id(old) / "norm_stats.json"
+    saved_asset = saved.get("asset_id") or g2_config.asset_id(old)
+    norm_path = checkpoint / "assets" / saved_asset / "norm_stats.json"
     if not norm_path.is_file():
         raise FileNotFoundError(f"Resume requires checkpoint normalization stats: {norm_path}")
     resolved = copy.deepcopy(old)

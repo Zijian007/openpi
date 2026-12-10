@@ -631,6 +631,7 @@ def build_train_config(
     *,
     resume_checkpoint: Path | None = None,
     resume_training: dict | None = None,
+    saved_asset_id: str | None = None,
 ):
     """Build exactly the same TrainConfig for both stages and for inference."""
     from openpi.adapters.g2 import presets
@@ -668,7 +669,7 @@ def build_train_config(
         else base.model.max_token_len,
     )
     sources = resolve_sources(settings["data"], base_dir=PROJECT_ROOT)
-    asset = asset_id(settings)
+    asset = saved_asset_id or asset_id(settings)
     data = dataclasses.replace(
         base.data,
         repo_id=asset,
@@ -767,6 +768,7 @@ def build_train_config(
                 {
                     "settings": snapshot,
                     "extra_args": list(extra_args),
+                    "asset_id": asset,
                     "training_state_config": {
                         "optimizer": dataclasses.asdict(config.optimizer),
                         "ema_decay": config.ema_decay,
