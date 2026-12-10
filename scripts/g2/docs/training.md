@@ -52,14 +52,14 @@ rsync -avP .../recorded/vr/lerobot_v21/ ~/openpi/data/<相对 data.path>/
 
 ### 多数据集与预设目录
 
-- **数据集预设**：放在 `scripts/g2/configs/dataset_preset/<name>.yaml`（如 `layer3_mixed.yaml`、`chapai.yaml`，完整字段见 `preset.example.yaml`），实验 YAML 只需写 `data: { preset: layer3_mixed }`，也可在同级覆写 `cameras` 或 `root`。也可直接内联单源 `data.path` 或多源 `data.sources`（支持纯路径字符串列表或 `{ path, weight }`，示例：[`configs/train/multi_dataset.yaml`](../configs/train/multi_dataset.yaml)）。
+- **数据集预设**：放在 `scripts/g2/configs/dataset_preset/<name>.yaml`（如 `layer3_mixed.yaml`，完整字段见 `preset.example.yaml`），实验 YAML 只需写 `data: { preset: layer3_mixed }`，也可在同级覆写 `cameras` 或 `root`。也可直接内联单源 `data.path` 或多源 `data.sources`（支持纯路径字符串列表或 `{ path, weight }`）。
 - **Policy 预设**：放在 `scripts/g2/configs/policy_preset/<name>.yaml`（`pose_base_comp`、`pose_arm_base_se3`、`pose_arm_base_rel_se3`、`umi_se3`、`joint_abs`、`joint_delta`），实验 YAML 通过 `policy: { preset: <name> }` 引用并可在同级覆写局部字段（如 `action: { pose: { source: state } }`）。
 - **Finetuning 预设**：放在 `scripts/g2/configs/finetuning_preset/<name>.yaml`（`all_full`、`vlm_lora_action_full`、`llm_lora_action_full`、`action_full`、`all_lora`，完整字段见 `preset.example.yaml`），实验 YAML 支持字符串简写 `model.finetuning: vlm_lora_action_full`、自定义 `.yaml` 路径，或 `{ preset: vlm_lora_action_full, vision: { lora: { rank: 32 } } }` 局部覆写。
 - **本机环境**：`configs/local.yaml`（gitignored）存放 `data.root`、`checkpoints.base_dir/assets_dir`、`runtime`、`training.num_workers` 与 `logging.wandb.project`。合并优先级：**`train/default.yaml` < `local.yaml` < 实验 YAML < CLI**；可用 `--no-local` 或 `G2_LOCAL_CONFIG=""` 临时跳过。
 
 ```bash
-bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/multi_dataset.yaml --dry-run
-bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/multi_dataset.yaml --smoke
+bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/mixed2.yaml --dry-run
+bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/mixed2.yaml --smoke
 ```
 
 多源 dry-run 读取本地元数据和文件信息，打印每个源的实际采样占比，不解码视频。全部不写 `weight`，或全部写 `weight: auto` 时自然混合；全部填写数字时按完整 episode 重复近似加权。`auto` 不能和数字权重混用。`data.image_size` 可省略，填写时 Pi05 仅接受 `[224, 224]`。
@@ -120,10 +120,10 @@ experiment:
 生成后的完整名称会写入 checkpoint 快照和训练日志；续训须使用完整名称，避免日期或版本变化：
 
 ```bash
-bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/G2_ChaPai.yaml \
+bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml \
   --exp-name 'chapai_layer3_{arm}_{state}_{action}_{date}_{version}' --dry-run
 # 续训示例：名称替换为实际生成的名称
-bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/G2_ChaPai.yaml \
+bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml \
   --resume --exp-name chapai_layer3_right_spose_abs_apose_dcomp_20261031_1430_v01
 ```
 
@@ -247,9 +247,8 @@ CLI `--steps`、`--batch-size`、`--num-workers`、`--log-interval`、`--save-in
 `CUDA_VISIBLE_DEVICES` 和 `XLA_PYTHON_CLIENT_MEM_FRACTION` 优先于 YAML 的对应设置。
 可见设备数须能被 `runtime.fsdp_devices` 整除，全局 batch 须能被可见设备数整除。
 
-`train.yaml` 是默认模板，默认 GPU 为 0、实验名为 `g2_experiment`、关闭续训、自动复用统计量。
-升级前的 Sing_TeaPi 实验参数保留在 `configs/Sing_TeaPi.yaml`；ChaPai 使用 `configs/G2_ChaPai.yaml`。
-默认模板和实验 YAML 先各自翻译为内部配置，再合并显式覆盖。
+`configs/train/default.yaml` 是默认基座，默认 GPU 为 0、实验名为 `g2_experiment`、关闭续训、自动复用统计量。
+默认基座和实验 YAML 先各自翻译为内部配置，再合并显式覆盖。
 
 新 checkpoint 的 `g2_train_config.yaml` 保存自包含配置；恢复时不合并当前训练模板。
 早先的快照带有 `schema_version: 8`、`backend: openpi` 两个字段，读取时忽略；其他取值（如旧的 7）会被拒绝。

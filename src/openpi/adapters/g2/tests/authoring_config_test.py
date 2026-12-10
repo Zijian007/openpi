@@ -14,7 +14,7 @@ from openpi.adapters.g2.resume import resolve_resume
 
 def test_all_shipped_train_configs_load_and_validate_without_local():
     configs = sorted(g2_config.TRAIN_CONFIG_DIR.glob("*.yaml"))
-    assert len(configs) >= 8
+    assert [p.name for p in configs] == ["default.yaml", "mixed2.yaml", "umi.yaml"]
     for path in configs:
         settings, layers = g2_config.load_settings_with_layers(path, local_config=None)
         g2_config.validate_settings(settings)
@@ -27,25 +27,12 @@ def test_all_shipped_train_configs_load_and_validate_without_local():
         assert layers["local"] is None
 
 
-def test_migrated_mixed_and_mixed2_match_expected_semantics():
-    mixed = g2_config.load_settings(g2_config.TRAIN_CONFIG_DIR / "mixed.yaml", local_config=None)
+def test_shipped_mixed2_and_umi_configs_match_expected_semantics(tmp_path):
     mixed2 = g2_config.load_settings(g2_config.TRAIN_CONFIG_DIR / "mixed2.yaml", local_config=None)
-
-    assert len(mixed["data"]["sources"]) == 35
-    assert mixed["data"]["sources"] == mixed2["data"]["sources"]
-    assert mixed["data"]["image_size"] == [224, 224]
-    assert mixed["data"]["cameras"] is None
+    assert len(mixed2["data"]["sources"]) == 35
+    assert mixed2["data"]["image_size"] == [224, 224]
     assert mixed2["data"]["cameras"] == ["hand_left_color", "hand_right_color"]
-
-    assert g2_config.finetuning_modes(mixed) == {"vision": "full", "language": "full", "action_expert": "full"}
     assert g2_config.finetuning_modes(mixed2) == {"vision": "full", "language": "full", "action_expert": "full"}
-
-    assert mixed["policy"]["state"]["pose"]["coordinates"]["parent_frame"] == "arm_base_link"
-    assert mixed["policy"]["state"]["pose"]["delta"] is False
-    assert mixed["policy"]["action"]["pose"]["method"] == "se3"
-    assert mixed["policy"]["action"]["pose"]["source"] == "action"
-    assert mixed["policy"]["timing"]["history_steps"] == 1
-
     assert mixed2["policy"]["state"]["pose"]["coordinates"]["parent_frame"] == "arm_base_link"
     assert mixed2["policy"]["state"]["pose"]["delta"] is True
     assert mixed2["policy"]["state"]["pose"]["method"] == "se3"
@@ -53,8 +40,6 @@ def test_migrated_mixed_and_mixed2_match_expected_semantics():
     assert mixed2["policy"]["action"]["pose"]["source"] == "state"
     assert mixed2["policy"]["timing"]["history_steps"] == 2
 
-
-def test_migrated_umi_and_chapai_configs_preserve_semantics():
     umi = g2_config.load_settings(g2_config.TRAIN_CONFIG_DIR / "umi.yaml", local_config=None)
     assert umi["experiment"]["arm"] == "both"
     assert umi["data"]["path"] == "/mnt/sda/zijianwang/umi/exports/test_basket"
@@ -64,13 +49,28 @@ def test_migrated_umi_and_chapai_configs_preserve_semantics():
     assert umi["policy"]["action"]["pose"]["method"] == "se3"
     assert umi["policy"]["timing"]["history_steps"] == 2
 
-    chapai = g2_config.load_settings(g2_config.TRAIN_CONFIG_DIR / "G2_ChaPai.yaml", local_config=None)
-    assert chapai["finetuning"]["vision"]["mode"] == "lora"
-    assert chapai["finetuning"]["vision"]["lora"]["rank"] == 32
-    assert chapai["finetuning"]["vision"]["lora"]["alpha"] == 16.0
-    assert chapai["finetuning"]["language"]["mode"] == "frozen"
-    assert chapai["finetuning"]["action_expert"]["mode"] == "full"
-    assert chapai["training"]["num_train_steps"] == 80000
+    override_exp = tmp_path / "ft_override.yaml"
+    override_exp.write_text(
+        yaml.safe_dump(
+            {
+                "model": {
+                    "finetuning": {
+                        "preset": "vlm_lora_action_full",
+                        "vision": {"lora": {"rank": 32}},
+                        "language": {"mode": "frozen"},
+                    }
+                },
+                "training": {"steps": 80000},
+            }
+        )
+    )
+    overridden = g2_config.load_settings(override_exp, local_config=None)
+    assert overridden["finetuning"]["vision"]["mode"] == "lora"
+    assert overridden["finetuning"]["vision"]["lora"]["rank"] == 32
+    assert overridden["finetuning"]["vision"]["lora"]["alpha"] == 16.0
+    assert overridden["finetuning"]["language"]["mode"] == "frozen"
+    assert overridden["finetuning"]["action_expert"]["mode"] == "full"
+    assert overridden["training"]["num_train_steps"] == 80000
 
 
 def test_local_yaml_precedence_and_whitelist(tmp_path, monkeypatch):
@@ -223,7 +223,7 @@ def test_all_policy_presets_and_finetuning_presets_are_valid(tmp_path):
 
 def test_all_dataset_presets_and_validation(tmp_path):
     ds_files = sorted(g2_config.DATASET_PRESET_DIR.glob("*.yaml"))
-    assert len(ds_files) >= 3
+    assert len(ds_files) >= 2
     for preset_file in ds_files:
         exp = tmp_path / f"ds_{preset_file.stem}.yaml"
         exp.write_text(yaml.safe_dump({"data": {"preset": preset_file.stem}}))
@@ -233,12 +233,12 @@ def test_all_dataset_presets_and_validation(tmp_path):
 
     for extra in ({"path": "a/b"}, {"sources": ["a/b"]}):
         exp = tmp_path / "conflict.yaml"
-        exp.write_text(yaml.safe_dump({"data": {"preset": "chapai", **extra}}))
+        exp.write_text(yaml.safe_dump({"data": {"preset": "layer3_mixed", **extra}}))
         with pytest.raises(ValueError, match="cannot be combined"):
             g2_config.load_settings(exp, local_config=None)
 
     for bad_name, bad_payload, match in (
-        ("nested", {"preset": "chapai", "sources": ["a/b"]}, "Nested data.preset"),
+        ("nested", {"preset": "layer3_mixed", "sources": ["a/b"]}, "Nested data.preset"),
         ("image_size", {"sources": ["a/b"], "image_size": [224, 224]}, "Unknown dataset preset field"),
     ):
         bad_preset = tmp_path / f"bad_ds_{bad_name}.yaml"
@@ -250,7 +250,7 @@ def test_all_dataset_presets_and_validation(tmp_path):
 
 
 def test_legacy_v8_checkpoint_snapshot_still_resumes_and_normalizes(tmp_path):
-    settings = g2_config.load_settings(g2_config.TRAIN_CONFIG_DIR / "Sing_TeaPi.yaml", local_config=None)
+    settings = g2_config.load_settings(g2_config.DEFAULT_CONFIG, local_config=None)
     legacy_snapshot = g2_config.public_settings(settings)
     legacy_snapshot["schema_version"] = 8
     legacy_snapshot["backend"] = "openpi"
@@ -285,7 +285,7 @@ def test_compact_five_section_fields_and_duplicate_conflict_rejection(tmp_path):
         yaml.safe_dump(
             {
                 "experiment": {"name": "compact_run", "arm": "both"},
-                "data": {"preset": "chapai", "normalization": {"mode": "force", "max_frames": 256}},
+                "data": {"preset": "layer3_mixed", "normalization": {"mode": "force", "max_frames": 256}},
                 "policy": {"preset": "pose_arm_base_se3"},
                 "model": {"finetuning": "action_full"},
                 "training": {"batch_size": 16, "steps": 4000, "save_interval": 500, "keep_period": 1000, "log_interval": 25},
@@ -294,7 +294,7 @@ def test_compact_five_section_fields_and_duplicate_conflict_rejection(tmp_path):
     )
     settings, layers = g2_config.load_settings_with_layers(compact, local_config=None)
     g2_config.validate_settings(settings)
-    assert Path(layers["dataset_preset"]) == (g2_config.DATASET_PRESET_DIR / "chapai.yaml").resolve()
+    assert Path(layers["dataset_preset"]) == (g2_config.DATASET_PRESET_DIR / "layer3_mixed.yaml").resolve()
     assert Path(layers["finetuning_preset"]) == (g2_config.FINETUNING_PRESET_DIR / "action_full.yaml").resolve()
     assert "normalization" not in settings["data"]
     assert settings["normalization"] == {"mode": "force", "max_frames": 256}
