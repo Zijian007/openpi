@@ -165,13 +165,24 @@ def test_all_policy_presets_and_finetuning_presets_are_valid(tmp_path):
         g2_config.validate_settings(settings)
 
     ft_files = sorted(g2_config.FINETUNING_PRESET_DIR.glob("*.yaml"))
-    assert len(ft_files) >= 6
+    assert len(ft_files) >= 7
     for preset_file in ft_files:
         exp = tmp_path / f"ft_{preset_file.stem}.yaml"
         exp.write_text(yaml.safe_dump({"model": {"finetuning": preset_file.stem}}))
         settings, layers = g2_config.load_settings_with_layers(exp, local_config=None)
         g2_config.validate_settings(settings)
         assert Path(layers["finetuning_preset"]) == preset_file.resolve()
+
+    native_low_mem_exp = tmp_path / "ft_native_low_mem.yaml"
+    native_low_mem_exp.write_text(yaml.safe_dump({"model": {"finetuning": "vision_full_llm_action_lora"}}))
+    native_low_mem_settings = g2_config.load_settings(native_low_mem_exp, local_config=None)
+    native_low_mem_cfg = g2_config.build_train_config(native_low_mem_settings)
+    assert native_low_mem_cfg.model.vision_lora is None
+    assert native_low_mem_cfg.model.paligemma_variant == "gemma_2b_lora"
+    assert native_low_mem_cfg.model.action_expert_variant == "gemma_300m_lora"
+    assert native_low_mem_cfg.model.language_lora.rank == 16
+    assert native_low_mem_cfg.model.action_expert_lora.rank == 32
+    assert native_low_mem_cfg.ema_decay is None
 
     custom_ft = tmp_path / "custom_ft.yaml"
     custom_ft.write_text(

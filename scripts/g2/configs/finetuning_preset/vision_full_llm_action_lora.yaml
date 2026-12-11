@@ -1,0 +1,17 @@
+# 对齐 OpenPI 原生 *_low_mem_finetune：视觉编码器全参训练，语言模型与动作专家 LoRA。
+vision:
+  mode: full
+language:
+  mode: lora
+  lora:
+    rank: 16
+    alpha: 16.0
+    targets: [attention, ffn]
+    rslora: false
+action_expert:
+  mode: lora
+  lora:
+    rank: 32
+    alpha: 32.0
+    targets: [attention, ffn]
+    rslora: false

@@ -33,7 +33,7 @@ model:
   pretrained_path: gs://openpi-assets/checkpoints/pi05_base/params  # 预训练权重路径（支持本地目录或 gs://）
   discrete_state_input: true     # 是否将状态编进 prompt；状态维数 > 32（如多帧历史）时必须为 true
   # 预设见 configs/finetuning_preset/（完整字段见 preset.example.yaml）：
-  #   all_full | vlm_lora_action_full | llm_lora_action_full | action_full | all_lora，或自定义 .yaml 路径
+  #   all_full | vlm_lora_action_full | llm_lora_action_full | action_full | vision_full_llm_action_lora | all_lora，或自定义 .yaml 路径
   # 局部覆写：{ preset: vlm_lora_action_full, vision: { lora: { rank: 32 } }, language: { mode: frozen } }
   finetuning: vlm_lora_action_full
 

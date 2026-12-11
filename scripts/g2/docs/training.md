@@ -54,7 +54,7 @@ rsync -avP .../recorded/vr/lerobot_v21/ ~/openpi/data/<相对 data.path>/
 
 - **数据集预设**：放在 `scripts/g2/configs/dataset_preset/<name>.yaml`（如 `layer3_mixed.yaml`，完整字段见 `preset.example.yaml`），实验 YAML 只需写 `data: { preset: layer3_mixed }`，也可在同级覆写 `cameras` 或 `root`。也可直接内联单源 `data.path` 或多源 `data.sources`（支持纯路径字符串列表或 `{ path, weight }`）。
 - **Policy 预设**：放在 `scripts/g2/configs/policy_preset/<name>.yaml`（`pose_base_comp`、`pose_arm_base_se3`、`pose_arm_base_rel_se3`、`umi_se3`、`joint_abs`、`joint_delta`），实验 YAML 通过 `policy: { preset: <name> }` 引用并可在同级覆写局部字段（如 `action: { pose: { source: state } }`）。
-- **Finetuning 预设**：放在 `scripts/g2/configs/finetuning_preset/<name>.yaml`（`all_full`、`vlm_lora_action_full`、`llm_lora_action_full`、`action_full`、`all_lora`，完整字段见 `preset.example.yaml`），实验 YAML 支持字符串简写 `model.finetuning: vlm_lora_action_full`、自定义 `.yaml` 路径，或 `{ preset: vlm_lora_action_full, vision: { lora: { rank: 32 } } }` 局部覆写。
+- **Finetuning 预设**：放在 `scripts/g2/configs/finetuning_preset/<name>.yaml`（`all_full`、`vlm_lora_action_full`、`llm_lora_action_full`、`action_full`、`vision_full_llm_action_lora`、`all_lora`，完整字段见 `preset.example.yaml`），实验 YAML 支持字符串简写 `model.finetuning: vlm_lora_action_full`、自定义 `.yaml` 路径，或 `{ preset: vlm_lora_action_full, vision: { lora: { rank: 32 } } }` 局部覆写。
 - **本机环境**：`configs/local.yaml`（gitignored）存放 `data.root`、`checkpoints.base_dir/assets_dir`、`runtime`、`training.num_workers` 与 `logging.wandb.project`。合并优先级：**`train/default.yaml` < `local.yaml` < 实验 YAML < CLI**；可用 `--no-local` 或 `G2_LOCAL_CONFIG=""` 临时跳过。
 
 ```bash
