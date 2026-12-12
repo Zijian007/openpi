@@ -1,19 +1,21 @@
 # 关节空间绝对控制：状态与动作均为绝对关节角 + 夹爪。
 state:
-  pose: { enabled: false }
   joint:
     enabled: true
-    delta: false
+    delta:
+      enabled: false
+  gripper:
+    enabled: true
+
 action:
-  pose: { enabled: false }
   joint:
     enabled: true
-    quantity: position
     source: action
-    delta: false
+    delta:
+      enabled: false
+
 timing:
   sample_hz: 30.0
   history_steps: 1
+  image_history: latest
   action_horizon: 50
-  target_offset_steps: 0
-  stride_steps: 1

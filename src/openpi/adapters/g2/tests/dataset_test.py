@@ -89,7 +89,7 @@ def test_combined_history_input_preserves_all_state_values_and_frames():
 
     sample = TemporalDataset(RecordedDataset(), policy, ("head_color",), 2)[2]
     result = G2Inputs(policy=policy, arm="right", cameras=("head_color",))(RepackG2(policy, ("head_color",))(sample))
-    assert result["state"].shape == (36,)
+    assert result["state"].shape == (34,)
     assert result["image"]["base_0_rgb"].shape == (224, 448, 3)
     assert result["image"]["base_0_rgb"][0, 0, 0] == 1
     assert result["image"]["base_0_rgb"][0, 224, 0] == 2
@@ -127,9 +127,13 @@ def test_absolute_state_preserves_values_and_grippers(space):
     if space in ("eef", "both"):
         np.testing.assert_allclose(result["state"][[0, 10]], [2, 2])
         np.testing.assert_allclose(result["state"][[9, 19]], [0.4, 0.4])
-    if space in ("joint", "both"):
+    if space == "joint":
         joints = result["state"][-16:]
         np.testing.assert_array_equal(joints, np.full(16, 2))
+    elif space == "both":
+        # 4-branch schema avoids duplicating the gripper: 14 pure joint dims follow the 20 pose dims.
+        joints = result["state"][-14:]
+        np.testing.assert_array_equal(joints, np.full(14, 2))
 
 
 def test_full_combined_history_reaches_native_tokenizer_without_changing_action_width(tmp_path, monkeypatch):
@@ -163,12 +167,12 @@ def test_full_combined_history_reaches_native_tokenizer_without_changing_action_
     sample = TemporalDataset(RecordedDataset(), settings["policy"], ("head_color",), 2)[2]
     for transform in (*dc.repack_transforms.inputs, *dc.data_transforms.inputs):
         sample = transform(sample)
-    assert sample["state"].shape == (36,)
+    assert sample["state"].shape == (34,)
     expected = sample["state"].copy()
-    sample = transforms.Normalize({"state": transforms.NormStats(mean=np.zeros(36), std=np.ones(36))})(sample)
+    sample = transforms.Normalize({"state": transforms.NormStats(mean=np.zeros(34), std=np.ones(34))})(sample)
     for transform in dc.model_transforms.inputs:
         sample = transform(sample)
     np.testing.assert_allclose(captured[0], expected / (1 + 1e-6))
-    assert sample["state"].shape == (36,)
+    assert sample["state"].shape == (34,)
     assert sample["actions"].shape == (2, 32)
     assert sample["image"]["base_0_rgb"].shape == (224, 224, 3)

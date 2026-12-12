@@ -11,6 +11,7 @@ from g2_policy_protocol.contracts.dataset import (
     action_label_column,
     validate_dataset_contract,
 )
+from g2_policy_protocol.contracts.policy import state_uses_kind
 from g2_policy_protocol.processing.encoding import (
     action_dimensions,
     references_from_sample,
@@ -35,10 +36,20 @@ class RepackG2(native_transforms.DataTransformFn):
     cameras: tuple[str, ...]
 
     def __call__(self, data):
-        pose, joint = self.policy["state"]["pose"]["enabled"], self.policy["state"]["joint"]["enabled"]
-        state_key = "state.joint" if joint and not pose else "state.pose"
+        pose = state_uses_kind(self.policy, "pose")
+        joint = state_uses_kind(self.policy, "joint")
+        if joint and not pose:
+            obs_state = data["state.joint"]
+        elif pose:
+            obs_state = data["state.pose"]
+        elif "state.pose" in data:
+            obs_state = data["state.pose"]
+        elif "state.joint" in data:
+            obs_state = data["state.joint"]
+        else:
+            obs_state = np.zeros((0,), dtype=np.float32)
         result = {
-            "observation/state": data[state_key],
+            "observation/state": obs_state,
             "actions": data.get("g2.actions", data.get(action_label_column(self.policy))),
         }
         result.update(references_from_sample(data))

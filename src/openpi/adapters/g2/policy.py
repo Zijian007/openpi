@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from g2_policy_protocol.contracts import policy as policy_contract
 from g2_policy_protocol.processing.encoding import ActionCodec
 import jax.numpy as jnp
 from openpi_client import base_policy
@@ -54,10 +55,11 @@ class G2Policy(base_policy.BasePolicy):
 
     def prepare_observation(self, obs):
         context = dict(obs)
-        if self._settings["state"]["pose"]["enabled"]:
-            context.setdefault("observation/pose", context["observation/state"])
-        if self._settings["state"]["joint"]["enabled"]:
-            context.setdefault("observation/joint", context.get("observation/joint", context["observation/state"]))
+        if "observation/state" in context:
+            if policy_contract.uses_kind(self._settings, "pose"):
+                context.setdefault("observation/pose", context["observation/state"])
+            if policy_contract.uses_kind(self._settings, "joint"):
+                context.setdefault("observation/joint", context.get("observation/joint", context["observation/state"]))
         return context
 
 

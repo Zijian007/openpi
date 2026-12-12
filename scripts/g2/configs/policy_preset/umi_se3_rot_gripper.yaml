@@ -1,0 +1,38 @@
+# UMI 去掉末端位置，仅输入 2 帧 SE(3) 相对旋转 + 夹爪（单臂 state=14 维），动作仍为 SE(3) 相对位姿。
+state:
+  pose:
+    enabled: true
+    coordinates:
+      parent_frame: base_link
+      ee_frame: flange
+      rotation: rot6d
+    components:
+      position: false
+      rotation: true
+    delta:
+      enabled: true
+      mode: se3
+      reference: state
+      scope: chunk
+  gripper:
+    enabled: true
+
+action:
+  pose:
+    enabled: true
+    source: action
+    coordinates:
+      parent_frame: base_link
+      ee_frame: flange
+      rotation: rot6d
+    delta:
+      enabled: true
+      mode: se3
+      reference: state
+      scope: chunk
+
+timing:
+  sample_hz: 30.0
+  history_steps: 2
+  image_history: latest
+  action_horizon: 50

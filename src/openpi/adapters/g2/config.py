@@ -20,11 +20,11 @@ from g2_policy_protocol.contracts import policy as policy_config
 from g2_policy_protocol.contracts.dataset import action_label_column
 from g2_policy_protocol.processing.dataset_sources import image_size
 from g2_policy_protocol.processing.dataset_sources import resolve_sources
-from g2_policy_protocol.processing.encoding import action_dimensions
+from g2_policy_protocol.processing.encoding import action_dimensions, state_width
 import yaml
 
 from openpi.adapters.g2 import training_config as training_schema
-from openpi.adapters.g2.pi05_inputs import DEFAULT_INPUT_LAYOUT, VALID_INPUT_LAYOUTS
+from openpi.adapters.g2.pi05_inputs import DEFAULT_INPUT_LAYOUT, FLAT_HISTORY, LATEST_IMAGE, VALID_INPUT_LAYOUTS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 CONFIG_DIR = PROJECT_ROOT / "scripts/g2/configs"
@@ -168,6 +168,10 @@ def read_yaml(path: Path) -> dict[str, Any]:
     return result
 
 
+def _input_layout_for_policy(policy: dict[str, Any]) -> str:
+    return FLAT_HISTORY if policy["timing"].get("image_history") == "contact_sheet" else LATEST_IMAGE
+
+
 def normalize_settings(settings: dict[str, Any]) -> dict[str, Any]:
     """Validate a self-contained public checkpoint at its loading boundary."""
     source = copy.deepcopy(settings)
@@ -177,11 +181,20 @@ def normalize_settings(settings: dict[str, Any]) -> dict[str, Any]:
     saved_layout = saved_layout or source.get("resolved", {}).get("input_layout")
     result = training_schema.complete_finetuning(training_schema.to_native(source))
     # Old snapshots keep their original image preprocessing and input layout.
-    result["model"]["input_layout"] = saved_layout or "legacy"
-    for group in ("state", "action"):
-        coordinates = result["policy"][group]["pose"]["coordinates"]
-        for key, value in policy_config.COORDINATES.items():
-            coordinates.setdefault(key, copy.deepcopy(value))
+    resolved_layout = saved_layout or "legacy"
+    result["model"]["input_layout"] = resolved_layout
+    raw_policy = copy.deepcopy(result["policy"])
+    if isinstance(raw_policy.get("timing"), dict) and "image_history" not in raw_policy["timing"]:
+        history_steps = raw_policy["timing"].get("history_steps", 1)
+        if resolved_layout == LATEST_IMAGE:
+            raw_policy["timing"]["image_history"] = "latest"
+        elif resolved_layout == FLAT_HISTORY or (resolved_layout == "legacy" and history_steps > 1):
+            raw_policy["timing"]["image_history"] = "contact_sheet"
+        else:
+            raw_policy["timing"]["image_history"] = "latest"
+    horizon = raw_policy.get("timing", {}).get("action_horizon", 50)
+    sample_hz = raw_policy.get("timing", {}).get("sample_hz", 30.0)
+    result["policy"] = policy_config.resolve_policy(raw_policy, horizon=horizon, sample_hz=sample_hz)
     validate_settings(result)
     return result
 
@@ -347,14 +360,11 @@ def load_settings_with_layers(
         read_yaml(DEFAULT_CONFIG), config_dir=DEFAULT_CONFIG.parent
     )
     raw = training_schema.complete_finetuning(training_schema.to_native(default_yaml))
-    # Calibration stays in the resolved contract, so experiment YAML can select frames only.
-    for group in ("state", "action"):
-        coordinates = copy.deepcopy(policy_config.COORDINATES)
-        policy_config.merge(
-            coordinates, raw["policy"][group]["pose"]["coordinates"], f"policy.{group}.pose.coordinates"
-        )
-        raw["policy"][group]["pose"]["coordinates"] = coordinates
-    raw["model"]["input_layout"] = DEFAULT_INPUT_LAYOUT
+    # Ensure canonical 4-branch policy defaults even when default.yaml uses legacy keys.
+    default_horizon = raw["policy"]["timing"]["action_horizon"]
+    default_hz = raw["policy"]["timing"]["sample_hz"]
+    raw["policy"] = policy_config.resolve_policy(raw["policy"], horizon=default_horizon, sample_hz=default_hz)
+    raw["model"]["input_layout"] = _input_layout_for_policy(raw["policy"])
 
     layers: dict[str, str | None] = {
         "default": str(DEFAULT_CONFIG.resolve()),
@@ -371,6 +381,7 @@ def load_settings_with_layers(
         policy_config.merge(raw, training_schema.to_native(local_raw))
         layers["local"] = str(local_path)
 
+    explicit_discrete_state = False
     resolved_path = Path(path).resolve()
     if resolved_path != DEFAULT_CONFIG.resolve():
         layers["experiment"] = str(resolved_path)
@@ -388,6 +399,7 @@ def load_settings_with_layers(
             layers["policy_preset"] = str(policy_preset_path)
         if finetuning_preset_path is not None:
             layers["finetuning_preset"] = str(finetuning_preset_path)
+        explicit_discrete_state = isinstance(exp_yaml.get("model"), dict) and "discrete_state_input" in exp_yaml["model"]
         override = training_schema.experiment_to_native(exp_yaml)
         _apply_experiment_overrides(
             raw,
@@ -397,9 +409,12 @@ def load_settings_with_layers(
         )
 
     raw = training_schema.complete_finetuning(raw)
-    # New experiments use the single canonical PI05 input contract. Legacy is
-    # selected only when loading a checkpoint that explicitly records it.
-    raw["model"]["input_layout"] = DEFAULT_INPUT_LAYOUT
+    # Automatically disable discrete_state_input for 0-D vision-only state unless the experiment explicitly requested true.
+    if state_dimension(raw) == 0 and not explicit_discrete_state:
+        raw["model"]["discrete_state_input"] = False
+    # New experiments derive input_layout directly from policy.timing.image_history.
+    # Legacy checkpoints keep their explicitly recorded input_layout via normalize_settings().
+    raw["model"]["input_layout"] = _input_layout_for_policy(raw["policy"])
     return raw, layers
 
 
@@ -446,7 +461,7 @@ def cameras_for_arm(arm: str, cameras: list | tuple | None = None) -> tuple[str,
 
 
 def needs_joint_state(policy: dict[str, Any]) -> bool:
-    return policy["state"]["joint"]["enabled"] or policy["action"]["joint"]["enabled"]
+    return policy_config.uses_kind(policy, "joint")
 
 
 def selected_cameras(settings: dict[str, Any]) -> tuple[str, ...]:
@@ -520,8 +535,11 @@ def validate_settings(settings: dict[str, Any]) -> None:
     policy_config.validate_policy(settings["policy"])
     if settings["model"]["input_layout"] not in VALID_INPUT_LAYOUTS:
         raise ValueError(f"model.input_layout must be one of {VALID_INPUT_LAYOUTS}")
-    if state_dimension(settings) > 32 and not settings["model"]["discrete_state_input"]:
+    dim = state_dimension(settings)
+    if dim > 32 and not settings["model"]["discrete_state_input"]:
         raise ValueError("Combined/history states wider than 32 require discrete_state_input: true")
+    if dim == 0 and settings["model"]["discrete_state_input"]:
+        raise ValueError("Vision-only state (all policy.state branches disabled) requires model.discrete_state_input: false")
 
     def choice(section, key, choices):
         value = settings[section][key]
@@ -810,15 +828,7 @@ def model_semantics(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def state_dimension(settings):
-    policy = settings["policy"]
-    arms = 2 if settings["experiment"]["arm"] == "both" else 1
-    total = 0
-    if policy["state"]["pose"]["enabled"]:
-        rotation = policy["state"]["pose"]["coordinates"]["rotation"]
-        total += arms * (4 + {"rot6d": 6, "quaternion": 4, "axis_angle": 3}[rotation])
-    if policy["state"]["joint"]["enabled"]:
-        total += arms * 8
-    return total * policy["timing"]["history_steps"]
+    return state_width(settings["policy"], settings["experiment"]["arm"])
 
 
 def describe_policy(settings: dict[str, Any]) -> dict[str, Any]:
@@ -828,10 +838,10 @@ def describe_policy(settings: dict[str, Any]) -> dict[str, Any]:
     action_dim, _ = action_dimensions(policy, settings["experiment"]["arm"])
     first = timing["target_offset_steps"]
     last = first + (timing["action_horizon"] - 1) * timing["stride_steps"]
-    columns = [f"state.{kind}" for kind in ("pose", "joint") if policy["state"][kind]["enabled"]]
+    columns = [f"state.{kind}" for kind in ("pose", "joint") if policy_config.state_uses_kind(policy, kind)]
     return {
         "state": copy.deepcopy(policy["state"]),
-        "state_column": columns[0] if len(columns) == 1 else columns,
+        "state_column": "none" if not columns else (columns[0] if len(columns) == 1 else columns),
         "state_dim": state_dimension(settings),
         "label_column": action_label_column(policy),
         "action_dim": action_dim,

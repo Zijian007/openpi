@@ -1,35 +1,38 @@
 # UMI 导出数据专用：base_link + 状态/动作双 SE(3) 相对增量 + 2 帧历史（消除 world/base_link 固定偏差）。
 state:
-  joint: { enabled: false }
   pose:
     enabled: true
     coordinates:
       parent_frame: base_link
       ee_frame: flange
       rotation: rot6d
-    delta: true
-    method: se3
-    reference:
-      source: state
+    components:
+      position: true
+      rotation: true
+    delta:
+      enabled: true
+      mode: se3
+      reference: state
       scope: chunk
+  gripper:
+    enabled: true
+
 action:
-  joint: { enabled: false }
   pose:
     enabled: true
-    quantity: pose
     source: action
     coordinates:
       parent_frame: base_link
       ee_frame: flange
       rotation: rot6d
-    delta: true
-    method: se3
-    reference:
-      source: state
+    delta:
+      enabled: true
+      mode: se3
+      reference: state
       scope: chunk
+
 timing:
   sample_hz: 30.0
   history_steps: 2
+  image_history: latest
   action_horizon: 50
-  target_offset_steps: 0
-  stride_steps: 1

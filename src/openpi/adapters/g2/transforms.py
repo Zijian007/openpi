@@ -118,7 +118,10 @@ class G2Inputs(transforms.DataTransformFn):
             if data.get("g2.normalization", False)
             else _prepare_images(data, self.arm, self.cameras, history=True, input_layout=self.input_layout)
         )
-        result["state"] = encode_state(self.policy, data, self.arm)
+        encoded_state = encode_state(self.policy, data, self.arm)
+        # Vision-only (0-D) policies pass a 1-D zero placeholder to satisfy native
+        # Observation/PadStatesAndActions shapes; Pi0.5 disables discrete_state_input.
+        result["state"] = encoded_state if encoded_state.size > 0 else np.zeros((1,), dtype=np.float32)
         if "actions" in data:
             result["actions"] = self._codec.encode(data["actions"], data)
         return result

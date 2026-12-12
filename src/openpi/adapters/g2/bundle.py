@@ -16,6 +16,7 @@ import shutil
 from typing import Any
 
 from g2_policy_protocol.contracts import policy as policy_contract_lib
+from g2_policy_protocol.processing.encoding import state_width
 import yaml
 
 from openpi.adapters.g2 import config as g2_config
@@ -64,14 +65,7 @@ def _dir_size_bytes(path: Path) -> int:
 
 
 def _state_dimension(policy: dict[str, Any], arm: str) -> int:
-    arms = 2 if arm == "both" else 1
-    total = 0
-    if policy["state"]["pose"]["enabled"]:
-        rotation = policy["state"]["pose"]["coordinates"]["rotation"]
-        total += arms * (4 + {"rot6d": 6, "quaternion": 4, "axis_angle": 3}[rotation])
-    if policy["state"]["joint"]["enabled"]:
-        total += arms * 8
-    return total * policy["timing"]["history_steps"]
+    return state_width(policy, arm)
 
 
 def _validate_finetuning_manifest(raw: Any) -> dict[str, Any]:
@@ -193,6 +187,8 @@ def validate_manifest(raw: Any) -> dict[str, Any]:
         raise ValueError(
             f"manifest.model.discrete_state_input must be true when state dimension ({state_dim}) exceeds 32"
         )
+    if state_dim == 0 and model["discrete_state_input"]:
+        raise ValueError("manifest.model.discrete_state_input must be false when state dimension is 0 (vision-only)")
 
     tokenizer = raw.get("tokenizer")
     if tokenizer is not None:

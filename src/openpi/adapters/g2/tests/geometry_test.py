@@ -11,18 +11,23 @@ from scipy.spatial.transform import Rotation
 
 def set_encoding(spec, representation="absolute", *, scope=None, source="state"):
     if representation in (None, "absolute"):
-        spec.update(delta=False, method=None, reference={"source": None, "scope": None})
+        spec["delta"] = {"enabled": False, "mode": None, "reference": None, "scope": None}
         return
-    spec.update(
-        delta=True,
-        method="se3" if representation == "se3_body_delta" else "component",
-        reference={"source": source, "scope": scope},
-    )
+    spec["delta"] = {
+        "enabled": True,
+        "mode": "se3" if representation == "se3_body_delta" else "component",
+        "reference": source,
+        "scope": scope,
+    }
 
 
 def set_state_space(policy, space):
-    policy["state"]["pose"]["enabled"] = space in ("eef", "both")
-    policy["state"]["joint"]["enabled"] = space in ("joint", "both")
+    pose_on = space in ("eef", "both")
+    joint_on = space in ("joint", "both")
+    policy["state"]["pose"]["enabled"] = pose_on
+    policy["state"]["pose"]["components"] = {"position": True, "rotation": True}
+    policy["state"]["joint"]["enabled"] = joint_on
+    policy["state"]["gripper"]["enabled"] = pose_on or joint_on
 
 
 def set_joint_action(policy, quantity="position", representation="absolute", *, scope=None, source="action"):
@@ -107,7 +112,7 @@ def test_invalid_calibration_is_rejected(bad):
 @pytest.mark.parametrize(("source", "key"), [("state", "pose"), ("action", "command_pose")])
 def test_reference_is_explicit_and_required(source, key):
     policy = copy.deepcopy(POLICY_DEFAULTS)
-    policy["action"]["pose"]["reference"]["source"] = source
+    policy["action"]["pose"]["delta"]["reference"] = source
     codec = ActionCodec(policy)
     with pytest.raises(ValueError, match="requires"):
         codec.encode(poses(0, 3), {})

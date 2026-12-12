@@ -23,6 +23,7 @@ _checkpoint_dir: Path | None = None
 _project: str | None = None
 _name: str | None = None
 _installed = False
+_disabled = False
 _original_init = wandb.init
 _original_log = wandb.log
 _original_save_state = _checkpoints.save_state
@@ -148,10 +149,14 @@ def close() -> None:
         wandb.finish()
     except Exception as e:
         _LOGGER.warning("wandb.finish failed (%s)", e)
+    finally:
+        # wandb.finish() resets module-level wandb.log back to preinit_wrapper.
+        if _installed:
+            wandb.log = _patched_log
 
 
 def reconnect(*, backfill: bool = True) -> None:
-    if _checkpoint_dir is None:
+    if _checkpoint_dir is None or _disabled:
         return
     wandb_id_path = _checkpoint_dir / "wandb_id.txt"
     run_id = wandb.run.id if wandb.run is not None else (wandb_id_path.read_text().strip() if wandb_id_path.exists() else "")
@@ -160,17 +165,23 @@ def reconnect(*, backfill: bool = True) -> None:
         return
     try:
         _original_init(id=run_id, resume="allow", **_wandb_kwargs())
-        wandb.log = _patched_log
         _write_run_id()
         if backfill:
             backfill_history(_checkpoint_dir)
     except Exception as e:
         _LOGGER.warning("W&B reconnect failed for %s (%s)", run_id, e)
+    finally:
+        if _installed:
+            wandb.log = _patched_log
 
 
 def _patched_init(*args, **kwargs):
+    global _disabled
     if kwargs.get("mode") == "disabled" or _checkpoint_dir is None:
+        if kwargs.get("mode") == "disabled":
+            _disabled = True
         return _original_init(*args, **kwargs)
+    _disabled = False
     kwargs = {**kwargs, **_wandb_kwargs()}
     if kwargs.get("resume") == "must":
         kwargs["resume"] = "allow"
@@ -191,9 +202,17 @@ def _patched_init(*args, **kwargs):
 
 
 def _patched_log(data: Any = None, step: int | None = None, **kwargs):
+    if _disabled:
+        return None
     run = wandb.run
     if run is None:
-        raise wandb.Error("You must call wandb.init() before wandb.log()")
+        if _checkpoint_dir is None:
+            raise wandb.Error("You must call wandb.init() before wandb.log()")
+        reconnect()
+        run = wandb.run
+        if run is None:
+            _LOGGER.warning("Skipping wandb.log at step %s because W&B is disconnected", step)
+            return None
     if step == 0:
         current = int(getattr(run, "step", 0) or 0)
         if current > 0:
@@ -205,13 +224,18 @@ def _patched_log(data: Any = None, step: int | None = None, **kwargs):
         reconnect()
         run = wandb.run
         if run is None:
-            raise
-        return run.log(data, step=step, **kwargs)
+            _LOGGER.warning("Skipping wandb.log at step %s after failed W&B reconnect", step)
+            return None
+        try:
+            return run.log(data, step=step, **kwargs)
+        except Exception as retry_error:
+            _LOGGER.warning("wandb.log retry failed at step %s (%s); continuing training", step, retry_error)
+            return None
 
 
 def _patched_save_state(*args, **kwargs):
     result = _original_save_state(*args, **kwargs)
-    if _checkpoint_dir is not None:
+    if _checkpoint_dir is not None and not _disabled:
         reconnect()
     return result
 
@@ -219,16 +243,16 @@ def _patched_save_state(*args, **kwargs):
 def _finalize() -> None:
     if _checkpoint_dir is None:
         return
-    reconnect()
     close()
 
 
 def install(config: Any) -> None:
     """Activate G2 W&B behavior for the current training process."""
-    global _checkpoint_dir, _project, _name, _installed
+    global _checkpoint_dir, _project, _name, _installed, _disabled
     _checkpoint_dir = Path(config.checkpoint_dir)
     _project = config.project_name
     _name = config.exp_name
+    _disabled = False
     if _installed:
         return
     wandb.init = _patched_init
@@ -240,7 +264,7 @@ def install(config: Any) -> None:
 
 def uninstall() -> None:
     """Restore native wandb/checkpoint functions. Tests only."""
-    global _checkpoint_dir, _project, _name, _installed
+    global _checkpoint_dir, _project, _name, _installed, _disabled
     wandb.init = _original_init
     wandb.log = wandb.run.log if wandb.run is not None else _original_log
     _checkpoints.save_state = _original_save_state
@@ -248,4 +272,5 @@ def uninstall() -> None:
     _project = None
     _name = None
     _installed = False
+    _disabled = False
     atexit.unregister(_finalize)
