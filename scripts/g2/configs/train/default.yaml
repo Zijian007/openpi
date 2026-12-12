@@ -21,11 +21,10 @@ data:
     max_frames: null             # null = 全量统计；填正整数则抽样估计
 
 policy:
-  # 预设见 configs/policy_preset/（完整字段见 preset.example.yaml）：
-  #   pose_base_comp | pose_arm_base_se3 | pose_arm_base_rel_se3
-  #   umi_se3 | umi_se3_rot_gripper | umi_se3_gripper_only | umi_se3_vision_only
-  #   joint_abs | joint_delta
-  preset: pose_base_comp
+  # 预设见 configs/policy_preset/（完整字段见 preset.example.yaml，全部采用 SE(3) 相对动作）：
+  #   base_ase3_sabs | armbase_ase3_sabs | armbase_ase3_sse3_h2
+  #   base_ase3_sse3_h2 | base_ase3_srot_h2 | base_ase3_sgrip | base_ase3_snone
+  preset: base_ase3_sabs
   # 可在同级覆写任意子字段，例如：
   # action: { pose: { source: state } }
   # timing: { history_steps: 2, action_horizon: 50 }

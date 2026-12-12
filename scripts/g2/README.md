@@ -14,7 +14,7 @@ scripts/g2/
 ├── configs/                   # 统一按职责分目录管理
 │   ├── local.example.yaml     # 本机路径与 GPU 模板（复制为 local.yaml，gitignore）
 │   ├── dataset_preset/        # 独立数据集预设（如 layer3_mixed.yaml）
-│   ├── policy_preset/         # 独立 Policy 预设（如 pose_arm_base_se3.yaml）
+│   ├── policy_preset/         # 独立 Policy 预设（如 armbase_ase3_sabs.yaml）
 │   ├── finetuning_preset/     # 独立 Finetuning 预设（如 all_full.yaml、vlm_lora_action_full.yaml）
 │   ├── train/                 # 训练基座 default.yaml 与各实验精简配置
 │   └── deploy/                # 部署配置（默认 g2_pi05.yaml）

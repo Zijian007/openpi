@@ -1,4 +1,4 @@
-# 底座系 (base_link) + 绝对状态位姿 + 动作分量差 (component)；原 TeaPi 默认配方。
+# 底座系 (base_link) + 绝对状态位姿 + 动作 SE(3) 相对增量（1 帧历史，不依赖 state.arm_base）。
 state:
   pose:
     enabled: true
@@ -24,7 +24,7 @@ action:
       rotation: rot6d
     delta:
       enabled: true
-      mode: component
+      mode: se3
       reference: state
       scope: chunk
 

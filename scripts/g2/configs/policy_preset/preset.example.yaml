@@ -5,7 +5,7 @@
 #   1. 新建自定义策略时，复制本文件为 <name>.yaml 并按需修改；默认关闭的分支可直接省略。
 #   2. 在训练 YAML 中通过 `policy: { preset: <name> }` 引用，还可在同级写局部覆写，例如：
 #        policy:
-#          preset: umi_se3
+#          preset: base_ase3_sse3_h2
 #          state:
 #            pose:
 #              components: { position: false }  # 去掉位置，只留旋转 + 夹爪
@@ -22,12 +22,17 @@
 #       * delta.enabled: false -> mode / reference / scope 必须全为 null（预设里可省略）。
 #       * delta.enabled: true  -> mode / reference / scope 必须显式填写。
 #       * state 相对自身（delta.reference: state）时，必须满足 timing.history_steps > 1。
-#   - 常见组合速查：
-#       * 完整位姿 + 夹爪（单臂 10 维）：umi_se3 / pose_arm_base_rel_se3 / pose_base_comp
-#       * 仅旋转 + 夹爪（单臂 7 维/帧）：umi_se3_rot_gripper
-#       * 不要位姿、仅夹爪（单臂 1 维）：umi_se3_gripper_only
-#       * 纯视觉无 state（0 维）        ：umi_se3_vision_only
-#       * 纯关节 + 夹爪（单臂 8 维）    ：joint_abs / joint_delta
+# 命名规范：<frame>_ase3_<state>[_h<N>].yaml
+#   - frame ：base（base_link）| armbase（arm_base_link）
+#   - action：ase3（SE(3) 相对位姿动作）
+#   - state ：sabs（绝对位姿+夹爪）| sse3（SE(3) 相对位姿+夹爪）| srot（SE(3) 仅旋转+夹爪）| sgrip（仅夹爪）| snone（无 state）
+#   - 历史  ：h1 省略，多帧写 _h2 / _h4 等
+#
+#   - 常见组合速查（当前内置预设统一采用 SE(3) 相对位姿动作）：
+#       * 完整位姿 + 夹爪（单臂 10 维）：base_ase3_sse3_h2 / base_ase3_sabs / armbase_ase3_sabs / armbase_ase3_sse3_h2
+#       * 仅旋转 + 夹爪（单臂 7 维/帧）：base_ase3_srot_h2
+#       * 不要位姿、仅夹爪（单臂 1 维）：base_ase3_sgrip
+#       * 纯视觉无 state（0 维）        ：base_ase3_snone
 # ==============================================================================
 
 state:

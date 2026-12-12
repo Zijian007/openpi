@@ -53,7 +53,7 @@ rsync -avP .../recorded/vr/lerobot_v21/ ~/openpi/data/<相对 data.path>/
 ### 多数据集与预设目录
 
 - **数据集预设**：放在 `scripts/g2/configs/dataset_preset/<name>.yaml`（如 `layer3_mixed.yaml`，完整字段见 `preset.example.yaml`），实验 YAML 只需写 `data: { preset: layer3_mixed }`，也可在同级覆写 `cameras` 或 `root`。也可直接内联单源 `data.path` 或多源 `data.sources`（支持纯路径字符串列表或 `{ path, weight }`）。
-- **Policy 预设**：放在 `scripts/g2/configs/policy_preset/<name>.yaml`（`pose_base_comp`、`pose_arm_base_se3`、`pose_arm_base_rel_se3`、`umi_se3`、`joint_abs`、`joint_delta`），实验 YAML 通过 `policy: { preset: <name> }` 引用并可在同级覆写局部字段（如 `action: { pose: { source: state } }`）。
+- **Policy 预设**：放在 `scripts/g2/configs/policy_preset/<name>.yaml`（`base_ase3_sabs`、`armbase_ase3_sabs`、`armbase_ase3_sse3_h2`、`base_ase3_sse3_h2`、`base_ase3_srot_h2`、`base_ase3_sgrip`、`base_ase3_snone`），实验 YAML 通过 `policy: { preset: <name> }` 引用并可在同级覆写局部字段（如 `action: { pose: { source: state } }`）。
 - **Finetuning 预设**：放在 `scripts/g2/configs/finetuning_preset/<name>.yaml`（`all_full`、`vlm_lora_action_full`、`llm_lora_action_full`、`action_full`、`vision_full_llm_action_lora`、`all_lora`，完整字段见 `preset.example.yaml`），实验 YAML 支持字符串简写 `model.finetuning: vlm_lora_action_full`、自定义 `.yaml` 路径，或 `{ preset: vlm_lora_action_full, vision: { lora: { rank: 32 } } }` 局部覆写。
 - **本机环境**：`configs/local.yaml`（gitignored）存放 `data.root`、`checkpoints.base_dir/assets_dir`、`runtime`、`training.num_workers` 与 `logging.wandb.project`。合并优先级：**`train/default.yaml` < `local.yaml` < 实验 YAML < CLI**；可用 `--no-local` 或 `G2_LOCAL_CONFIG=""` 临时跳过。
 
@@ -108,7 +108,7 @@ experiment:
   arm: right
 ```
 
-例如 `20261210_layer3_mixed_both_pi05_all_full_pose_arm_base_rel_se3_bs64_20k_v01`。
+例如 `20261210_layer3_mixed_both_pi05_all_full_armbase_ase3_sse3_h2_bs64_20k_v01`。
 可用占位符：`{date}`（Asia/Taipei `YYYYMMDD`）、`{dataset}`（`dataset_preset` 名或数据目录名 / `mix<N>`）、`{task}`（配置文件名）、`{arm}`、`{model}`、`{finetuning}`（`finetuning_preset` 名或实际模块模式）、`{policy}`（`policy_preset` 名或 `{state}_{action}_h{history}`）、`{state}`、`{action}`、`{history}`、`{batch}`、`{steps}`、`{lr}`、`{version}`（当天同模板自 `v01` 起递增）。
 
 版本号按同一实验根目录、同一模板和同一天已有名称的最大版本递增。
@@ -118,7 +118,7 @@ experiment:
 ```bash
 bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml --dry-run
 # 续训示例：名称替换为实际生成的目录名
-bash scripts/g2/train/train_pipeline.sh --run runs/20261210_layer3_mixed_both_pi05_all_full_pose_arm_base_rel_se3_bs64_20k_v01
+bash scripts/g2/train/train_pipeline.sh --run runs/20261210_layer3_mixed_both_pi05_all_full_armbase_ase3_sse3_h2_bs64_20k_v01
 ```
 
 手写的固定名称保持原样。短跑仍使用独立的时间戳名称，CLI 的 `--exp-name` 可覆盖。

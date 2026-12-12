@@ -93,14 +93,14 @@ def test_local_yaml_precedence_and_whitelist(tmp_path, monkeypatch):
                 "experiment": {"name": "exp1", "arm": "both"},
                 "data": {"preset": "layer3_mixed"},
                 "training": {"batch_size": 32},
-                "policy": {"preset": "pose_arm_base_se3"},
+                "policy": {"preset": "armbase_ase3_sabs"},
             }
         )
     )
     settings, layers = g2_config.load_settings_with_layers(exp, local_config=local)
     assert Path(layers["local"]) == local.resolve()
     assert Path(layers["dataset_preset"]) == (g2_config.DATASET_PRESET_DIR / "layer3_mixed.yaml").resolve()
-    assert Path(layers["policy_preset"]) == (g2_config.POLICY_PRESET_DIR / "pose_arm_base_se3.yaml").resolve()
+    assert Path(layers["policy_preset"]) == (g2_config.POLICY_PRESET_DIR / "armbase_ase3_sabs.yaml").resolve()
     assert Path(layers["finetuning_preset"]) == (
         g2_config.FINETUNING_PRESET_DIR / "vlm_lora_action_full.yaml"
     ).resolve()
@@ -144,7 +144,7 @@ def test_policy_preset_replaces_default_branches_cleanly(tmp_path):
         yaml.safe_dump(
             {
                 "experiment": {"name": "joint_run", "arm": "right"},
-                "policy": {"preset": "joint_abs", "timing": {"history_steps": 2}},
+                "policy": {"preset": "base_ase3_sabs", "timing": {"history_steps": 2}},
             }
         )
     )
@@ -297,7 +297,7 @@ def test_compact_five_section_fields_and_duplicate_conflict_rejection(tmp_path):
             {
                 "experiment": {"name": "compact_run", "arm": "both"},
                 "data": {"preset": "layer3_mixed", "normalization": {"mode": "force", "max_frames": 256}},
-                "policy": {"preset": "pose_arm_base_se3"},
+                "policy": {"preset": "armbase_ase3_sabs"},
                 "model": {"finetuning": "action_full"},
                 "training": {"batch_size": 16, "steps": 4000, "save_interval": 500, "keep_period": 1000, "log_interval": 25},
             }

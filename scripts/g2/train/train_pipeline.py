@@ -41,8 +41,18 @@ def _space_name(policy: dict, group: str) -> str:
         spec = policy[group][branch]
         if not spec["enabled"]:
             continue
-        representation = ("dse3" if spec["method"] == "se3" else "dcomp") if spec["delta"] else "abs"
-        parts.append(f"{group[0]}{branch}_{representation}")
+        delta = spec["delta"]
+        representation = ("dse3" if delta["mode"] == "se3" else "dcomp") if delta["enabled"] else "abs"
+        label = branch
+        if group == "state" and branch == "pose":
+            comps = spec["components"]
+            if comps["position"] and not comps["rotation"]:
+                label = "pos"
+            elif comps["rotation"] and not comps["position"]:
+                label = "rot"
+        parts.append(f"{group[0]}{label}_{representation}")
+    if group == "state" and not parts:
+        return "sgripper" if policy["state"]["gripper"]["enabled"] else "snone"
     return "_".join(parts)
 
 

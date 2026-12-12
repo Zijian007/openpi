@@ -10,7 +10,7 @@ data:
   cameras: [hand_left_color, hand_right_color]
 
 policy:
-  preset: pose_arm_base_rel_se3
+  preset: armbase_ase3_sse3_h2
   action: { pose: { source: state } }
 
 model:

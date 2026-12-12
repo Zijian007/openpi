@@ -39,14 +39,14 @@ def test_auto_name_uses_presets_arm_and_training_scale(experiment):
     config, root = experiment
     settings = resolve(config, root, "--arm", "left")
     assert settings["experiment"]["name"] == (
-        "20261031_Sing_TeaPi_left_pi05_vlm_lora_action_full_pose_base_comp_bs8_50k_v01"
+        "20261031_Sing_TeaPi_left_pi05_vlm_lora_action_full_base_ase3_sabs_bs8_50k_v01"
     )
     assert not root.exists()
 
     # Overriding a module mode via CLI reflects actual modes instead of stale preset name.
     custom_mode = resolve(config, root, "--language-mode", "frozen")
     assert custom_mode["experiment"]["name"] == (
-        "20261031_Sing_TeaPi_right_pi05_vlora_lfrozen_afull_pose_base_comp_bs8_50k_v01"
+        "20261031_Sing_TeaPi_right_pi05_vlora_lfrozen_afull_base_ase3_sabs_bs8_50k_v01"
     )
 
 
@@ -54,11 +54,11 @@ def test_template_versions_skip_existing_runs_and_preview_does_not_reserve(exper
     config, root = experiment
     template = "{date}_{task}_{arm}_{state}_{action}_{version}"
     for version in (1, 3):
-        (root / f"20261031_ChaPai_layer3_right_spose_abs_apose_dcomp_v{version:02d}").mkdir(parents=True)
-    (root / "20261030_ChaPai_layer3_right_spose_abs_apose_dcomp_v99").mkdir()
-    (root / "20261031_ChaPai_layer3_left_spose_abs_apose_dcomp_v99").mkdir()
+        (root / f"20261031_ChaPai_layer3_right_spose_abs_apose_dse3_v{version:02d}").mkdir(parents=True)
+    (root / "20261030_ChaPai_layer3_right_spose_abs_apose_dse3_v99").mkdir()
+    (root / "20261031_ChaPai_layer3_left_spose_abs_apose_dse3_v99").mkdir()
     second = resolve(config, root, "--exp-name", template)
-    assert second["experiment"]["name"] == "20261031_ChaPai_layer3_right_spose_abs_apose_dcomp_v04"
+    assert second["experiment"]["name"] == "20261031_ChaPai_layer3_right_spose_abs_apose_dse3_v04"
     assert resolve(config, root, "--exp-name", template)["experiment"] == second["experiment"]
     assert not (root / second["experiment"]["name"]).exists()
 
@@ -84,10 +84,10 @@ def test_invalid_templates_fail_before_training(experiment, name):
 def test_policy_names_distinguish_delta_methods_and_joint_positions():
     policy = copy.deepcopy(g2_config.load_settings()["policy"])
     assert _space_name(policy, "state") == "spose_abs"
-    assert _space_name(policy, "action") == "apose_dcomp"
-    policy["action"]["pose"]["method"] = "se3"
     assert _space_name(policy, "action") == "apose_dse3"
-    policy["action"]["pose"]["delta"] = False
+    policy["action"]["pose"]["delta"]["mode"] = "component"
+    assert _space_name(policy, "action") == "apose_dcomp"
+    policy["action"]["pose"]["delta"]["enabled"] = False
     assert _space_name(policy, "action") == "apose_abs"
     policy["action"]["pose"]["enabled"] = False
     policy["action"]["joint"].update(enabled=True, quantity="position")
@@ -101,7 +101,7 @@ def test_dry_run_prints_concrete_name_without_writing_or_training(experiment, ca
     with patch("train_pipeline._check_dataset") as check, patch("train_pipeline._run_command") as run:
         main(["--config", str(config), "--checkpoint-base-dir", str(root), "--dry-run"])
     output = capsys.readouterr().out
-    assert "name: 20261031_Sing_TeaPi_right_pi05_vlm_lora_action_full_pose_base_comp_bs8_50k_v01" in output
+    assert "name: 20261031_Sing_TeaPi_right_pi05_vlm_lora_action_full_base_ase3_sabs_bs8_50k_v01" in output
     assert "name: auto" not in output
     assert not root.exists()
     check.assert_not_called()

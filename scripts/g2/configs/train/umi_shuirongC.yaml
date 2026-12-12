@@ -10,7 +10,7 @@ data:
   cameras: [hand_right_color]
 
 policy:
-  preset: umi_se3
+  preset: base_ase3_sse3_h2
 
 
 model:

@@ -329,7 +329,7 @@ def test_flexible_state_presets_and_image_history_layout(tmp_path):
         yaml.safe_dump(
             {
                 "experiment": {"name": "grip_only", "arm": "right"},
-                "policy": {"preset": "umi_se3_gripper_only"},
+                "policy": {"preset": "base_ase3_sgrip"},
                 "data": {"path": "vr/demo"},
             }
         )
@@ -346,7 +346,7 @@ def test_flexible_state_presets_and_image_history_layout(tmp_path):
         yaml.safe_dump(
             {
                 "experiment": {"name": "vision_only", "arm": "right"},
-                "policy": {"preset": "umi_se3_vision_only"},
+                "policy": {"preset": "base_ase3_snone"},
                 "data": {"path": "vr/demo"},
             }
         )
@@ -366,7 +366,7 @@ def test_flexible_state_presets_and_image_history_layout(tmp_path):
         yaml.safe_dump(
             {
                 "experiment": {"name": "bad_vision", "arm": "right"},
-                "policy": {"preset": "umi_se3_vision_only"},
+                "policy": {"preset": "base_ase3_snone"},
                 "model": {"discrete_state_input": True},
                 "data": {"path": "vr/demo"},
             }
@@ -381,7 +381,7 @@ def test_flexible_state_presets_and_image_history_layout(tmp_path):
         yaml.safe_dump(
             {
                 "experiment": {"name": "contact_sheet", "arm": "right"},
-                "policy": {"preset": "umi_se3", "timing": {"image_history": "contact_sheet"}},
+                "policy": {"preset": "base_ase3_sse3_h2", "timing": {"image_history": "contact_sheet"}},
                 "data": {"path": "vr/demo"},
             }
         )
