@@ -28,9 +28,20 @@ POLICY_COORDINATES_DEFAULTS = {
     "rotation": "rot6d",
     "flange_to_tcp": None,
 }
+POLICY_POSE_COMPONENTS_DEFAULTS = {
+    "position": True,
+    "rotation": True,
+}
+POLICY_DELTA_DEFAULTS = {
+    "enabled": False,
+    "mode": None,
+    "reference": None,
+    "scope": None,
+}
 POLICY_TIMING_DEFAULTS = {
     "sample_hz": 30.0,
     "history_steps": 1,
+    "image_history": "latest",
     "action_horizon": 50,
     "target_offset_steps": 0,
     "stride_steps": 1,
@@ -178,34 +189,100 @@ def expand_finetuning(value, *, preset_loader=None):
     return result, preset_path
 
 
-def _policy_branch_defaults(group, kind):
-    branch = {
+def _state_branch_defaults(branch_name):
+    if branch_name == "gripper":
+        return {"enabled": False}
+    if branch_name == "pose":
+        return {
+            "enabled": False,
+            "coordinates": copy.deepcopy(POLICY_COORDINATES_DEFAULTS),
+            "components": copy.deepcopy(POLICY_POSE_COMPONENTS_DEFAULTS),
+            "delta": copy.deepcopy(POLICY_DELTA_DEFAULTS),
+        }
+    return {
         "enabled": False,
-        "delta": False,
-        "method": None,
-        "reference": {"source": None, "scope": None},
+        "delta": copy.deepcopy(POLICY_DELTA_DEFAULTS),
     }
+
+
+def _action_branch_defaults(kind):
     if kind == "pose":
-        branch["coordinates"] = copy.deepcopy(POLICY_COORDINATES_DEFAULTS)
-    if group == "action":
-        branch["quantity"] = "pose" if kind == "pose" else "position"
-        branch["source"] = "action"
-    return branch
+        return {
+            "enabled": False,
+            "quantity": "pose",
+            "source": "action",
+            "coordinates": copy.deepcopy(POLICY_COORDINATES_DEFAULTS),
+            "delta": copy.deepcopy(POLICY_DELTA_DEFAULTS),
+        }
+    return {
+        "enabled": False,
+        "quantity": "position",
+        "source": "action",
+        "delta": copy.deepcopy(POLICY_DELTA_DEFAULTS),
+    }
+
+
+def _normalize_legacy_branch_override(branch):
+    if not isinstance(branch, dict):
+        return branch
+    out = copy.deepcopy(branch)
+    if (
+        ("delta" in out and not isinstance(out["delta"], dict))
+        or "method" in out
+        or "reference" in out
+    ):
+        delta_val = out.pop("delta", False)
+        method_val = out.pop("method", None)
+        ref_val = out.pop("reference", None)
+        ref_source = ref_val.get("source") if isinstance(ref_val, dict) else None
+        ref_scope = ref_val.get("scope") if isinstance(ref_val, dict) else None
+        out["delta"] = {
+            "enabled": delta_val,
+            "mode": method_val,
+            "reference": ref_source,
+            "scope": ref_scope,
+        }
+    return out
+
+
+def _normalize_legacy_policy_override(override):
+    result = copy.deepcopy(override)
+    if isinstance(result.get("state"), dict):
+        state = result["state"]
+        if isinstance(state.get("pose"), dict):
+            pose = _normalize_legacy_branch_override(state["pose"])
+            if "position" in pose or "rotation" in pose:
+                comps = {}
+                if "position" in pose:
+                    comps["position"] = pose.pop("position")
+                if "rotation" in pose:
+                    comps["rotation"] = pose.pop("rotation")
+                pose["components"] = comps
+            state["pose"] = pose
+        if isinstance(state.get("joint"), dict):
+            state["joint"] = _normalize_legacy_branch_override(state["joint"])
+    if isinstance(result.get("action"), dict):
+        for kind in ("pose", "joint"):
+            if isinstance(result["action"].get(kind), dict):
+                result["action"][kind] = _normalize_legacy_branch_override(result["action"][kind])
+    return result
 
 
 def base_policy_dict():
     """Complete canonical policy skeleton with all branches disabled by default."""
     return {
-        "state": {kind: _policy_branch_defaults("state", kind) for kind in ("joint", "pose")},
-        "action": {kind: _policy_branch_defaults("action", kind) for kind in ("joint", "pose")},
+        "state": {name: _state_branch_defaults(name) for name in ("pose", "joint", "gripper")},
+        "action": {kind: _action_branch_defaults(kind) for kind in ("pose", "joint")},
         "timing": copy.deepcopy(POLICY_TIMING_DEFAULTS),
     }
 
 
 def merge_policy(base, override, path="policy"):
-    """Merge partial policy leaves while clearing method/reference when delta is turned off."""
+    """Merge partial policy leaves while clearing mode/reference/scope when delta.enabled is turned off."""
     if not isinstance(override, dict):
         raise ValueError(f"{path} must be a YAML mapping")
+    if path == "policy":
+        override = _normalize_legacy_policy_override(override)
     for key, value in override.items():
         name = f"{path}.{key}"
         if key not in base:
@@ -215,13 +292,18 @@ def merge_policy(base, override, path="policy"):
         else:
             base[key] = copy.deepcopy(value)
     if (
-        path in ("policy.state.joint", "policy.state.pose", "policy.action.joint", "policy.action.pose")
-        and override.get("delta") is False
+        path
+        in (
+            "policy.state.pose.delta",
+            "policy.state.joint.delta",
+            "policy.action.pose.delta",
+            "policy.action.joint.delta",
+        )
+        and override.get("enabled") is False
     ):
-        if "reference" not in override:
-            base["reference"] = dict.fromkeys(base["reference"])
-        if "method" not in override:
-            base["method"] = None
+        for field_name in ("mode", "reference", "scope"):
+            if field_name not in override:
+                base[field_name] = None
 
 
 def expand_policy(value, *, preset_loader=None):

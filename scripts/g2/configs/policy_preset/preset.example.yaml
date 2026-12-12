@@ -1,61 +1,103 @@
-# Policy Preset 完整字段参考示例（与 local.example.yaml 一致，仅作参考模板）。
-# 新建 preset 时复制为 <name>.yaml，只需保留启用的分支（禁用分支可整段省略）。
-# 完整几何与组合约束见：g2-policy-protocol/docs/policy-config.md
+# ==============================================================================
+# Policy Preset 完整字段参考模板（OpenPI & LeRobot G2 共用）
+# ==============================================================================
+# 用法：
+#   1. 新建自定义策略时，复制本文件为 <name>.yaml 并按需修改；默认关闭的分支可直接省略。
+#   2. 在训练 YAML 中通过 `policy: { preset: <name> }` 引用，还可在同级写局部覆写，例如：
+#        policy:
+#          preset: umi_se3
+#          state:
+#            pose:
+#              components: { position: false }  # 去掉位置，只留旋转 + 夹爪
+#          timing:
+#            image_history: contact_sheet       # 改用多帧拼图
 #
-# 规则速查：
-#   - state：pose / joint 至少启用一支，可同时启用；固定读取实测 state.*。
-#   - action：pose / joint 恰好启用一支；夹爪始终为绝对闭合比例（0 开 ~ 1 闭）。
-#   - delta=false 时 method 和 reference.{source,scope} 均为 null；delta=true 时必须填写。
+# 核心规则速查：
+#   - state：3 个顶层分支（pose / joint / gripper），可任意开关组合，也允许全部关闭（`state: {}`，0 维纯视觉）。
+#       * pose 启用时，components.{position, rotation} 至少有一个为 true。
+#       * joint 为 7 维纯关节角（不含夹爪），与 gripper 解耦。
+#       * gripper 为独立 1 维/臂夹爪（0=全开 ~ 1=全闭，始终保持绝对值，不做 delta）。
+#   - action：pose 与 joint 必须且只能启用其中 1 个；输出里的夹爪同样保持绝对闭合比例。
+#   - delta 联动约束：
+#       * delta.enabled: false -> mode / reference / scope 必须全为 null（预设里可省略）。
+#       * delta.enabled: true  -> mode / reference / scope 必须显式填写。
+#       * state 相对自身（delta.reference: state）时，必须满足 timing.history_steps > 1。
+#   - 常见组合速查：
+#       * 完整位姿 + 夹爪（单臂 10 维）：umi_se3 / pose_arm_base_rel_se3 / pose_base_comp
+#       * 仅旋转 + 夹爪（单臂 7 维/帧）：umi_se3_rot_gripper
+#       * 不要位姿、仅夹爪（单臂 1 维）：umi_se3_gripper_only
+#       * 纯视觉无 state（0 维）        ：umi_se3_vision_only
+#       * 纯关节 + 夹爪（单臂 8 维）    ：joint_abs / joint_delta
+# ==============================================================================
 
 state:
-  joint:
-    enabled: false             # true | false
-    delta: false               # true | false；joint 仅支持 method: component
-    method: null               # null | component
-    reference:
-      source: null             # null | state | action
-      scope: null              # null | chunk | step（相对 state 需要 history_steps > 1）
   pose:
-    enabled: true              # true | false
+    enabled: true                  # true | false；是否向模型输入末端位姿（不含夹爪）
     coordinates:
-      parent_frame: arm_base_link  # base_link | arm_base_link（后者需要数据集含 state.arm_base）
-      ee_frame: flange             # flange | 已标定的命名 TCP
-      rotation: rot6d              # rot6d | quaternion（xyzw）| axis_angle
-      flange_to_tcp: null          # null | { left: 4x4, right: 4x4 }（ee_frame 非 flange 时必填）
-    delta: false               # true | false
-    method: null               # null | component | se3（inv(T_ref) @ T，仅 pose）
-    reference:
-      source: null             # null | state（当前实测）| action（当前指令）
-      scope: null              # null | chunk（统一相对参考）| step（逐帧递推）
+      parent_frame: arm_base_link  # base_link（底盘系）| arm_base_link（臂基座系，需数据集含 state.arm_base）
+      ee_frame: flange             # flange（法兰盘）| 已标定的命名 TCP（非 flange 时 flange_to_tcp 必填）
+      rotation: rot6d              # rot6d（6 维连续表示，推荐）| quaternion（xyzw 4 维）| axis_angle（3 维）
+      flange_to_tcp: null          # null | { left: 4x4 齐次矩阵, right: 4x4 齐次矩阵 }
+    components:
+      position: true               # true | false；是否保留末端 xyz 位置（3 维/臂）
+      rotation: true               # true | false；是否保留末端姿态（维度由 coordinates.rotation 决定）
+    delta:
+      enabled: false               # true（相对增量）| false（绝对位姿）
+      mode: null                   # delta.enabled=true 时必填：
+                                   #   se3      ：刚体相对变换 inv(T_ref) @ T（手爪局部坐标系，UMI 推荐）
+                                   #   component：分量直接相减 (x - x_ref)
+      reference: null              # delta.enabled=true 时必填（增量参考原点）：
+                                   #   state ：当前时刻 t 机械臂实测位姿（state.pose）
+                                   #   action：当前时刻 t 下发的目标指令（action.pose，部署需传 command_pose）
+      scope: null                  # delta.enabled=true 时必填（整段如何选参考帧）：
+                                   #   chunk ：整段历史/动作块统一相对当前帧 t（默认推荐）
+                                   #   step  ：逐帧相对紧邻前一帧递推（长 horizon 易漂移）
+
+  joint:
+    enabled: false                 # true | false；是否输入 7 维纯关节角（不含夹爪）
+    delta:
+      enabled: false               # true | false
+      mode: null                   # null | component（joint 仅支持 component）
+      reference: null              # null | state | action（相对 state 需 history_steps > 1）
+      scope: null                  # null | chunk | step
+
+  gripper:
+    enabled: true                  # true | false；是否输入夹爪闭合比例（1 维/臂，始终绝对值；自动随 pose/joint/action 读取）
 
 action:
-  joint:
-    enabled: false             # true | false（与 action.pose 二选一）
-    quantity: position         # 仅支持 position
-    source: action             # action（学 action.* 指令）| state（学 state.* 实测）
-    delta: false               # true | false
-    method: null               # null | component
-    reference:
-      source: null             # null | state | action
-      scope: null              # null | chunk | step
   pose:
-    enabled: true              # true | false（与 action.joint 二选一）
-    quantity: pose             # 仅支持 pose
-    source: action             # action（学 action.* 指令）| state（学 state.* 实测）
+    enabled: true                  # true | false（与 action.joint 二选一，必须且只能开一个）
+    quantity: pose                 # 控制量类型；pose 固定为 pose（预设里可省略）
+    source: action                 # 监督标签来源：
+                                   #   action：学习遥操作/轨迹指令（action.pose）
+                                   #   state ：学习机械臂未来实测轨迹（state.pose）
     coordinates:
       parent_frame: arm_base_link  # base_link | arm_base_link
       ee_frame: flange             # flange | 已标定的命名 TCP
       rotation: rot6d              # rot6d | quaternion | axis_angle
       flange_to_tcp: null          # null | { left: 4x4, right: 4x4 }
-    delta: true                # true | false
-    method: se3                # null | component | se3
-    reference:
-      source: state            # null | state | action
-      scope: chunk             # null | chunk | step
+    delta:
+      enabled: true                # true（相对增量，推荐）| false（绝对目标位姿）
+      mode: se3                    # null | se3 | component
+      reference: state             # null | state（相对当前实测）| action（相对当前指令）
+      scope: chunk                 # null | chunk（整块 50 步相对当前帧）| step（逐帧递推）
+
+  joint:
+    enabled: false                 # true | false（与 action.pose 二选一，必须且只能开一个）
+    quantity: position             # 控制量类型；joint 固定为 position（预设里可省略）
+    source: action                 # action（学 action.joint 指令）| state（学 state.joint 实测）
+    delta:
+      enabled: false               # true | false
+      mode: null                   # null | component
+      reference: null              # null | state | action
+      scope: null                  # null | chunk | step
 
 timing:
-  sample_hz: 30.0              # 正数；采样时间网格频率（Hz），低维插值、图像取近邻
-  history_steps: 1             # 正整数；历史输入帧数（ACT 仅支持 1；state 相对自身需 >= 2）
-  action_horizon: 50           # 正整数；每次预测步数 H（LeRobot 映射为 chunk_size）
-  target_offset_steps: 0       # 非负整数；首目标相对当前时刻的偏移步数
-  stride_steps: 1              # 正整数；相邻目标间隔（单位：1 / sample_hz 秒）
+  sample_hz: 30.0                  # 正数；重采样时间网格频率（Hz），低维线性/SLERP 插值，图像取近邻帧
+  history_steps: 1                 # 正整数；输入历史帧数（state 相对 state 时必须 >= 2）
+  image_history: latest            # history_steps > 1 时多帧相机的打包策略（OpenPI & LeRobot 统一生效）：
+                                   #   latest       ：仅取最新 1 帧全分辨率输入模型（默认推荐，无黑边与分辨率损失）
+                                   #   contact_sheet：将多帧按旧到新横向拼图并 letterbox 缩放
+  action_horizon: 50               # 正整数；每次预测未来动作步数 H（LeRobot 对应 chunk_size）
+  target_offset_steps: 0           # 非负整数；预测第 0 步相对当前时刻的偏移步数（默认 0，可省略）
+  stride_steps: 1                  # 正整数；相邻动作步采样间隔（单位 1 / sample_hz 秒，默认 1，可省略）

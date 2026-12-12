@@ -1,0 +1,24 @@
+# UMI 仅输入夹爪状态（不含末端位姿）：动作仍为 SE(3) 相对位姿，单臂 state=1 维（仅夹爪开合比例）。
+state:
+  gripper:
+    enabled: true
+
+action:
+  pose:
+    enabled: true
+    source: action
+    coordinates:
+      parent_frame: base_link
+      ee_frame: flange
+      rotation: rot6d
+    delta:
+      enabled: true
+      mode: se3
+      reference: state
+      scope: chunk
+
+timing:
+  sample_hz: 30.0
+  history_steps: 1
+  image_history: latest
+  action_horizon: 50

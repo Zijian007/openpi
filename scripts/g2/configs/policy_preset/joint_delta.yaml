@@ -1,23 +1,24 @@
 # 关节空间增量控制：绝对关节状态 + 相对当前状态的关节分量差（夹爪保持绝对值）。
 state:
-  pose: { enabled: false }
   joint:
     enabled: true
-    delta: false
+    delta:
+      enabled: false
+  gripper:
+    enabled: true
+
 action:
-  pose: { enabled: false }
   joint:
     enabled: true
-    quantity: position
     source: action
-    delta: true
-    method: component
-    reference:
-      source: state
+    delta:
+      enabled: true
+      mode: component
+      reference: state
       scope: chunk
+
 timing:
   sample_hz: 30.0
   history_steps: 1
+  image_history: latest
   action_horizon: 50
-  target_offset_steps: 0
-  stride_steps: 1

@@ -109,7 +109,8 @@ def test_combined_history_uses_canonical_observations_and_survives_worker_serial
     original = copy.deepcopy(data)
     transform = G2Inputs(policy=policy, arm="right", cameras=("hand_right_color",))
     result = transform(data)
-    expected_state = np.concatenate([pose_history[:, 10:], joint_history[:, 8:]], axis=-1).reshape(-1)
+    # 4-branch schema: right pose (10, with gripper) + right pure joints (7, no duplicate gripper).
+    expected_state = np.concatenate([pose_history[:, 10:], joint_history[:, 8:15]], axis=-1).reshape(-1)
     np.testing.assert_allclose(result["state"], expected_state)
     assert result["prompt"] == "demo"
     image = result["image"]["right_wrist_0_rgb"]

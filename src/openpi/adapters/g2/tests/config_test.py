@@ -316,3 +316,75 @@ def test_single_source_checkpoint_persists_asset_id_across_project_roots(tmp_pat
 
     g2_policy.create_trained_policy(checkpoint, norm_stats={})
     assert seen_asset_ids == [expected_asset_id]
+
+
+def test_flexible_state_presets_and_image_history_layout(tmp_path):
+    import numpy as np
+
+    from openpi.adapters.g2.transforms import G2Inputs
+
+    # 1. Gripper-only preset: 1-D state per arm, latest image layout.
+    grip_yaml = tmp_path / "grip.yaml"
+    grip_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {"name": "grip_only", "arm": "right"},
+                "policy": {"preset": "umi_se3_gripper_only"},
+                "data": {"path": "vr/demo"},
+            }
+        )
+    )
+    grip_settings = g2_config.resolve_settings(g2_config.load_settings(grip_yaml, local_config=None), {})
+    assert g2_config.state_dimension(grip_settings) == 1
+    assert grip_settings["model"]["discrete_state_input"] is True
+    assert grip_settings["model"]["input_layout"] == "pi05_latest_image_v1"
+    assert g2_config.describe_policy(grip_settings)["state_column"] == "state.pose"
+
+    # 2. Vision-only preset: 0-D state auto-disables discrete_state_input and emits 1-D zero placeholder.
+    vis_yaml = tmp_path / "vision.yaml"
+    vis_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {"name": "vision_only", "arm": "right"},
+                "policy": {"preset": "umi_se3_vision_only"},
+                "data": {"path": "vr/demo"},
+            }
+        )
+    )
+    vis_settings = g2_config.resolve_settings(g2_config.load_settings(vis_yaml, local_config=None), {})
+    assert g2_config.state_dimension(vis_settings) == 0
+    assert vis_settings["model"]["discrete_state_input"] is False
+    assert g2_config.describe_policy(vis_settings)["state_column"] == "none"
+
+    g2_in = G2Inputs(policy=vis_settings["policy"], arm="right", cameras=("hand_right_color",), input_layout="pi05_latest_image_v1")
+    out = g2_in({"observation/wrist_image_right": np.zeros((224, 224, 3), dtype=np.uint8), "prompt": "pick"})
+    np.testing.assert_array_equal(out["state"], np.zeros((1,), dtype=np.float32))
+
+    # Explicit discrete_state_input: true on vision-only state is rejected.
+    bad_vis = tmp_path / "bad_vision.yaml"
+    bad_vis.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {"name": "bad_vision", "arm": "right"},
+                "policy": {"preset": "umi_se3_vision_only"},
+                "model": {"discrete_state_input": True},
+                "data": {"path": "vr/demo"},
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="discrete_state_input: false"):
+        g2_config.resolve_settings(g2_config.load_settings(bad_vis, local_config=None), {})
+
+    # 3. policy.timing.image_history: contact_sheet maps to pi05_flat_history_v1.
+    cs_yaml = tmp_path / "contact.yaml"
+    cs_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {"name": "contact_sheet", "arm": "right"},
+                "policy": {"preset": "umi_se3", "timing": {"image_history": "contact_sheet"}},
+                "data": {"path": "vr/demo"},
+            }
+        )
+    )
+    cs_settings = g2_config.resolve_settings(g2_config.load_settings(cs_yaml, local_config=None), {})
+    assert cs_settings["model"]["input_layout"] == "pi05_flat_history_v1"

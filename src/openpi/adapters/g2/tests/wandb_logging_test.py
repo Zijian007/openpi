@@ -118,3 +118,65 @@ def test_log_retry_uses_reconnected_run_and_keeps_wrapper(tmp_path, monkeypatch)
     wandb_logging.wandb.log({"camera_views": "img"}, step=0)
     resumed_run.log.assert_called_with({"camera_views": "img"}, step=10)
     failed_run.log.assert_called_once()
+
+
+def test_failed_reconnect_keeps_log_wrapper_survives_outage_and_recovers(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    (config.checkpoint_dir / "wandb_id.txt").write_text("q7z8wmuu")
+    initial_run = SimpleNamespace(id="q7z8wmuu", step=45000, log=Mock())
+    recovered_run = SimpleNamespace(id="q7z8wmuu", step=45000, log=Mock())
+    preinit_log = Mock(side_effect=wandb_logging.wandb.Error("You must call wandb.init() before wandb.log()"))
+    monkeypatch.setattr(wandb_logging.wandb, "run", initial_run)
+
+    def finish():
+        # Match real W&B SDK behavior: finish clears wandb.run and restores preinit_wrapper.
+        wandb_logging.wandb.run = None
+        wandb_logging.wandb.log = preinit_log
+
+    attempts = 0
+
+    def flaky_init(**kwargs):
+        nonlocal attempts
+        attempts += 1
+        assert kwargs["id"] == "q7z8wmuu"
+        if attempts <= 2:
+            raise RuntimeError("returned error 403: Forbidden")
+        wandb_logging.wandb.run = recovered_run
+        wandb_logging.wandb.log = recovered_run.log
+        return recovered_run
+
+    monkeypatch.setattr(wandb_logging.wandb, "finish", finish)
+    monkeypatch.setattr(wandb_logging, "_original_init", flaky_init)
+    monkeypatch.setattr(wandb_logging, "local_scalar_history", Mock(return_value={}))
+
+    wandb_logging.install(config)
+
+    # 1. Checkpoint save triggers reconnect; W&B transiently returns 403.
+    wandb_logging.reconnect()
+    assert wandb_logging.wandb.run is None
+    assert wandb_logging.wandb.log is wandb_logging._patched_log  # noqa: SLF001
+
+    # 2. Next log at step 45050 retries reconnect (still 403), skips gracefully without crashing training.
+    wandb_logging.wandb.log({"loss": 0.0136}, step=45050)
+    assert wandb_logging.wandb.run is None
+    preinit_log.assert_not_called()
+
+    # 3. Network recovers at step 45100; reconnect succeeds and resumes logging automatically.
+    wandb_logging.wandb.log({"loss": 0.0120}, step=45100)
+    assert wandb_logging.wandb.run is recovered_run
+    recovered_run.log.assert_called_once_with({"loss": 0.0120}, step=45100)
+    assert attempts == 3
+
+
+def test_disabled_wandb_skips_reconnect_and_log(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    (config.checkpoint_dir / "wandb_id.txt").write_text("old_run")
+    init = Mock(return_value=SimpleNamespace(id=None, step=0, log=Mock()))
+    monkeypatch.setattr(wandb_logging, "_original_init", init)
+    monkeypatch.setattr(wandb_logging.wandb, "run", None)
+
+    wandb_logging.install(config)
+    wandb_logging.wandb.init(mode="disabled")
+    wandb_logging.reconnect()
+    wandb_logging.wandb.log({"loss": 0.1}, step=50)
+    assert init.call_count == 1

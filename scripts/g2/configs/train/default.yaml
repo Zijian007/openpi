@@ -22,7 +22,9 @@ data:
 
 policy:
   # 预设见 configs/policy_preset/（完整字段见 preset.example.yaml）：
-  #   pose_base_comp | pose_arm_base_se3 | pose_arm_base_rel_se3 | umi_se3 | joint_abs | joint_delta
+  #   pose_base_comp | pose_arm_base_se3 | pose_arm_base_rel_se3
+  #   umi_se3 | umi_se3_rot_gripper | umi_se3_gripper_only | umi_se3_vision_only
+  #   joint_abs | joint_delta
   preset: pose_base_comp
   # 可在同级覆写任意子字段，例如：
   # action: { pose: { source: state } }
