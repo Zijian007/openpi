@@ -11,7 +11,7 @@
 set -euo pipefail
 
 # 默认训练 YAML（相对仓库根目录）；传第一个位置参数或 --config PATH 可覆盖。
-G2_TRAIN_CONFIG="/home/zijianwang/openpi/scripts/g2/configs/train/umi_shuirongC.yaml"
+G2_TRAIN_CONFIG="/home/zijianwang/openpi/scripts/g2/configs/train/umi_mixed1.yaml"
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/_env.sh"
 if [[ $# -gt 0 && "$1" != -* ]]; then

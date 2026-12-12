@@ -8,6 +8,25 @@ import numpy as np
 from g2_policy_protocol.runtime.images import resize_rgb
 
 FLAT_HISTORY = "pi05_flat_history_v1"
+LATEST_IMAGE = "pi05_latest_image_v1"
+DEFAULT_INPUT_LAYOUT = LATEST_IMAGE
+VALID_INPUT_LAYOUTS = ("legacy", FLAT_HISTORY, LATEST_IMAGE)
+
+
+def latest_image(frames, size=(224, 224)):
+    """Newest HWC frame -> one letterboxed uint8 image at full resolution."""
+    frames = np.asarray(frames)
+    if frames.ndim == 3:
+        frame = frames
+    elif frames.ndim == 4 and len(frames):
+        frame = frames[-1]
+    else:
+        raise ValueError("PI05 images must be HWC frames or an ordered THWC history")
+    if frame.shape[-1] != 3:
+        raise ValueError("PI05 images must be HWC frames or an ordered THWC history")
+    if np.issubdtype(frame.dtype, np.floating):
+        frame = np.clip(frame * 255, 0, 255).astype(np.uint8)
+    return resize_rgb(frame, size)
 
 
 def image_contact_sheet(frames, size=(224, 224)):

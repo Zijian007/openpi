@@ -11,7 +11,7 @@ from g2_policy_protocol.processing.encoding import ActionCodec, encode_state
 from openpi import transforms
 from openpi.adapters.g2.config import cameras_for_arm
 from openpi.adapters.g2.contract import CAMERA_OBSERVATION_KEYS
-from openpi.adapters.g2.pi05_inputs import FLAT_HISTORY, image_contact_sheet
+from openpi.adapters.g2.pi05_inputs import FLAT_HISTORY, LATEST_IMAGE, image_contact_sheet, latest_image
 from openpi.shared import image_tools
 
 __all__ = ["G2_ACTION_DIM", "G2Inputs", "G2Outputs", "arm_slice", "make_g2_example", "prepare_inputs"]
@@ -54,7 +54,10 @@ def _prepare_images(data, arm, cameras, *, history=False, input_layout="legacy")
             images[key] = _BLANK_RGB.copy()
             continue
         image = np.asarray(data[CAMERA_OBSERVATION_KEYS[camera]])
-        if input_layout == FLAT_HISTORY:
+        if input_layout == LATEST_IMAGE:
+            frame = image[-1] if image.ndim == 4 else image
+            images[key] = latest_image(_parse_image(frame))
+        elif input_layout == FLAT_HISTORY:
             frames = image if image.ndim == 4 else image[None]
             images[key] = image_contact_sheet(np.stack([_parse_image(frame) for frame in frames]))
         elif history and image.ndim == 4:

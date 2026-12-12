@@ -24,7 +24,7 @@ from g2_policy_protocol.processing.encoding import action_dimensions
 import yaml
 
 from openpi.adapters.g2 import training_config as training_schema
-from openpi.adapters.g2.pi05_inputs import FLAT_HISTORY
+from openpi.adapters.g2.pi05_inputs import DEFAULT_INPUT_LAYOUT, VALID_INPUT_LAYOUTS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 CONFIG_DIR = PROJECT_ROOT / "scripts/g2/configs"
@@ -354,7 +354,7 @@ def load_settings_with_layers(
             coordinates, raw["policy"][group]["pose"]["coordinates"], f"policy.{group}.pose.coordinates"
         )
         raw["policy"][group]["pose"]["coordinates"] = coordinates
-    raw["model"]["input_layout"] = FLAT_HISTORY
+    raw["model"]["input_layout"] = DEFAULT_INPUT_LAYOUT
 
     layers: dict[str, str | None] = {
         "default": str(DEFAULT_CONFIG.resolve()),
@@ -399,7 +399,7 @@ def load_settings_with_layers(
     raw = training_schema.complete_finetuning(raw)
     # New experiments use the single canonical PI05 input contract. Legacy is
     # selected only when loading a checkpoint that explicitly records it.
-    raw["model"]["input_layout"] = FLAT_HISTORY
+    raw["model"]["input_layout"] = DEFAULT_INPUT_LAYOUT
     return raw, layers
 
 
@@ -518,8 +518,8 @@ def validate_settings(settings: dict[str, Any]) -> None:
     if size is not None and size != (224, 224):
         raise ValueError("OpenPI Pi05 requires data.image_size: [224, 224]")
     policy_config.validate_policy(settings["policy"])
-    if settings["model"]["input_layout"] not in ("legacy", "pi05_flat_history_v1"):
-        raise ValueError("model.input_layout must be legacy or pi05_flat_history_v1")
+    if settings["model"]["input_layout"] not in VALID_INPUT_LAYOUTS:
+        raise ValueError(f"model.input_layout must be one of {VALID_INPUT_LAYOUTS}")
     if state_dimension(settings) > 32 and not settings["model"]["discrete_state_input"]:
         raise ValueError("Combined/history states wider than 32 require discrete_state_input: true")
 

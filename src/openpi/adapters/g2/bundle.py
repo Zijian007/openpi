@@ -20,7 +20,7 @@ import yaml
 
 from openpi.adapters.g2 import config as g2_config
 from openpi.adapters.g2 import resume as g2_resume
-from openpi.adapters.g2.pi05_inputs import FLAT_HISTORY
+from openpi.adapters.g2.pi05_inputs import VALID_INPUT_LAYOUTS
 from openpi.shared import download
 
 BUNDLE_FORMAT = "g2_openpi_deploy_v1"
@@ -33,7 +33,7 @@ _FINETUNING_MODULES = ("vision", "language", "action_expert")
 _VALID_FINETUNING_MODES = ("full", "lora", "frozen")
 _VALID_LORA_TARGETS = {"vision": {"attention", "ffn"}, "language": {"attention", "ffn"}, "action_expert": {"attention", "ffn"}}
 _VALID_ARMS = ("both", "left", "right")
-_VALID_INPUT_LAYOUTS = ("legacy", FLAT_HISTORY)
+_VALID_INPUT_LAYOUTS = VALID_INPUT_LAYOUTS
 _TOP_LEVEL_FIELDS = {"format", "model", "arm", "cameras", "image_size", "policy", "tokenizer", "provenance"}
 _MODEL_FIELDS = {"type", "discrete_state_input", "input_layout", "finetuning"}
 _LORA_FIELDS = {"rank", "alpha", "targets", "rslora"}
