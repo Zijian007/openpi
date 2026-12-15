@@ -25,11 +25,16 @@
 #     --output /mnt/sda/zijianwang/exports/20261210_g2_umi_shuirongC_step30000 \
 #     --overwrite
 #
-#   # 4. 不打包 tokenizer（目标机自行使用缓存/外网），或指定本地 tokenizer 文件
+#   # 4. 导出后自动复制到远程部署机（读取 scripts/g2/configs/deploy/remote.yaml，或用参数覆盖）
+#   bash scripts/g2/deploy/export_checkpoint.sh --run runs/<实验名> --push
+#   bash scripts/g2/deploy/export_checkpoint.sh --run runs/<实验名> \
+#     --remote-user zijianwang --remote-host 192.168.1.10 --remote-path /home/zijianwang/openpi_exports
+#
+#   # 5. 不打包 tokenizer（目标机自行使用缓存/外网），或指定本地 tokenizer 文件
 #   bash scripts/g2/deploy/export_checkpoint.sh --run runs/<实验名> --no-tokenizer
 #   bash scripts/g2/deploy/export_checkpoint.sh --run runs/<实验名> --tokenizer-path ~/.cache/openpi/big_vision/paligemma_tokenizer.model
 #
-#   # 5. 查看完整参数说明
+#   # 6. 查看完整参数说明
 #   bash scripts/g2/deploy/export_checkpoint.sh --help
 #
 # 参数说明：
@@ -39,6 +44,12 @@
 #   --overwrite            若目标目录已存在，先原子替换覆盖（默认存在时报错保护）
 #   --no-tokenizer         不打包 paligemma_tokenizer.model（不能与 --tokenizer-path 同用）
 #   --tokenizer-path PATH  显式指定本地 paligemma_tokenizer.model 文件路径
+#   --push / --no-push     导出后是否推送到远程服务器（默认按 configs/deploy/remote.yaml 的 auto_push 决定）
+#   --remote-config PATH   指定远程部署配置文件（默认为 scripts/g2/configs/deploy/remote.yaml）
+#   --remote-user USER     远程服务器 SSH 用户名（覆写 remote.yaml）
+#   --remote-host HOST     远程服务器域名或 IP（覆写 remote.yaml）
+#   --remote-port PORT     远程服务器 SSH 端口（默认 22）
+#   --remote-path PATH     远程服务器存放导出包的父目录（覆写 remote.yaml）
 #
 # 跨机部署方式（将导出目录整目录复制到目标 GPU 机后执行）：
 #   CUDA_VISIBLE_DEVICES=0 bash scripts/g2/deploy/serve_policy.sh --policy.dir /path/to/<导出目录>

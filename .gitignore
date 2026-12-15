@@ -248,3 +248,4 @@ cython_debug/
 
 runs
 scripts/g2/configs/local.yaml
+scripts/g2/configs/deploy/remote.yaml

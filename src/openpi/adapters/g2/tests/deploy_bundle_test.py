@@ -356,3 +356,86 @@ def test_export_shell_wrapper_invokes_cli_without_resync(tmp_path):
         "runs/demo",
         "--overwrite",
     ]
+
+
+def _load_export_cli_module():
+    import importlib.util
+
+    path = g2_config.PROJECT_ROOT / "scripts/g2/deploy/export_checkpoint.py"
+    spec = importlib.util.spec_from_file_location("g2_export_checkpoint_cli", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_export_remote_target_resolution_and_overrides(tmp_path):
+    cli = _load_export_cli_module()
+    cfg = tmp_path / "remote.yaml"
+    cfg.write_text(
+        yaml.safe_dump(
+            {
+                "auto_push": False,
+                "user": "deploy",
+                "host": "gpu.example.com",
+                "port": 2222,
+                "path": "/srv/exports",
+            }
+        )
+    )
+
+    parser = cli.build_parser()
+    assert cli._resolve_remote_target(parser.parse_args(["--run", "r", "--remote-config", str(cfg)])) is None
+    assert (
+        cli._resolve_remote_target(
+            parser.parse_args(["--run", "r", "--remote-config", str(cfg), "--remote-host", "10.0.0.5", "--no-push"])
+        )
+        is None
+    )
+
+    resolved = cli._resolve_remote_target(
+        parser.parse_args(["--run", "r", "--remote-config", str(cfg), "--push", "--remote-host", "10.0.0.5"])
+    )
+    assert resolved == {"user": "deploy", "host": "10.0.0.5", "port": 2222, "path": "/srv/exports"}
+
+    bad_cfg = tmp_path / "bad_remote.yaml"
+    bad_cfg.write_text(yaml.safe_dump({"auto_push": True, "user": "deploy"}))
+    with pytest.raises(ValueError, match="Remote push requires host, path"):
+        cli._resolve_remote_target(parser.parse_args(["--run", "r", "--remote-config", str(bad_cfg)]))
+
+
+def test_export_push_bundle_runs_ssh_mkdir_and_rsync(tmp_path, monkeypatch):
+    cli = _load_export_cli_module()
+    bundle_dir = tmp_path / "runs/my_exp/exports/step_2000"
+    bundle_dir.mkdir(parents=True)
+    ckpt_dir = tmp_path / "runs/my_exp/checkpoints/2000"
+    ckpt_dir.mkdir(parents=True)
+
+    calls = []
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/rsync" if name == "rsync" else None)
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, check=True: calls.append((cmd, check)))
+
+    bundle_name = cli._remote_bundle_name(bundle_dir, ckpt_dir, custom_output=None)
+    assert bundle_name == "my_exp_step_2000"
+    remote_dir = cli._push_bundle(
+        bundle_dir,
+        {"user": "zijianwang", "host": "192.168.1.10", "port": 22, "path": "/data/exports/"},
+        bundle_name,
+    )
+    assert remote_dir == "/data/exports/my_exp_step_2000"
+    assert calls == [
+        (["ssh", "-p", "22", "zijianwang@192.168.1.10", "mkdir -p /data/exports/my_exp_step_2000"], True),
+        (
+            [
+                "rsync",
+                "-avh",
+                "--progress",
+                "--delete",
+                "-e",
+                "ssh -p 22",
+                f"{bundle_dir}/",
+                "zijianwang@192.168.1.10:/data/exports/my_exp_step_2000/",
+            ],
+            True,
+        ),
+    ]

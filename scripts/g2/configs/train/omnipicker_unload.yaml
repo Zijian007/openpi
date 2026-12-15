@@ -1,0 +1,23 @@
+# Layer3 35 源双臂全参微调（两帧历史 + 双腕相机 + 双 SE3 增量 + 动作学习实测 state）。
+# 与 lerobot-finetune/scripts/g2/configs/train/pi05/mixed2.yaml 配对。
+
+experiment:
+  name: auto
+  arm: both
+
+data:
+  preset: layer3_mixed_unload
+  cameras: [head_color, hand_left_color, hand_right_color]
+
+policy:
+  preset: armbase_ase3_sse3_h2
+  action: { pose: { source: action } }
+
+model:
+  finetuning: all_full
+
+training:
+  batch_size: 64
+  steps: 20002
+  save_interval: 2000
+  keep_period: 4000
