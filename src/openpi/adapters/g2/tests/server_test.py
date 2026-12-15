@@ -250,3 +250,58 @@ def test_contract_controls_joint_requirement_frequency_and_horizon():
     assert checkpoint_metadata["requires_joint_state"] is False
     with pytest.raises(ValueError, match="action_horizon.*disagrees"):
         connection_metadata({**checkpoint_metadata, "action_horizon": 8})
+
+
+def test_connection_metadata_uses_checkpoint_image_size_and_exposes_model_identity():
+    from openpi.adapters.g2.server import connection_metadata
+
+    contract = resolve_policy({}, horizon=4)
+    meta = connection_metadata(
+        {
+            "policy_contract": contract,
+            "required_cameras": ["head_color", "hand_right_color"],
+            "image_size": [320, 240],
+            "policy_type": "pi05",
+            "checkpoint_id": "demo_exp:step_1000",
+            "rtc_supported": True,
+            "rtc_soft_overlap_steps": 5,
+            "rtc_max_guidance_weight": 10.0,
+            "rtc_prefix_weighting": "delay_plus_soft_overlap",
+        }
+    )
+    assert meta["image_sizes"] == {"head_color": [320, 240], "hand_right_color": [320, 240]}
+    assert meta["extensions"]["policy_type"] == "pi05"
+    assert meta["extensions"]["checkpoint_id"] == "demo_exp:step_1000"
+    assert meta["extensions"]["rtc_soft_overlap_steps"] == 5
+    assert meta["extensions"]["rtc_max_guidance_weight"] == 10.0
+    assert meta["extensions"]["rtc_prefix_weighting"] == "delay_plus_soft_overlap"
+
+
+def test_warmup_observation_uses_valid_unit_rotations_and_matches_backend_state_priority():
+    import importlib.util
+    import sys
+    from openpi.adapters.g2 import config as g2_config
+
+    path = g2_config.PROJECT_ROOT / "scripts/g2/deploy/serve_policy.py"
+    spec = importlib.util.spec_from_file_location("g2_serve_policy_cli", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(spec.name, None)
+
+    contract = resolve_policy({"state": {"joint": {"enabled": True}}}, horizon=2)
+    policy = SimpleNamespace(
+        metadata={
+            "policy_contract": contract,
+            "required_cameras": ["head_color"],
+            "image_size": [224, 224],
+            "arm": "both",
+        }
+    )
+    obs = module._warmup_observation(policy)
+    assert obs["observation/state"].shape == (16,)
+    np.testing.assert_array_equal(obs["observation/pose"][3:9], [1, 0, 0, 0, 1, 0])
+    np.testing.assert_array_equal(obs["observation/pose"][13:19], [1, 0, 0, 0, 1, 0])

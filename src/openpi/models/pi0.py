@@ -226,6 +226,8 @@ class Pi0(_model.BaseModel):
         rtc_weights: at.Float[at.Array, "b ah ad"] | None = None,
         rtc_max_guidance_weight: float = 10.0,
     ) -> _model.Actions:
+        if (rtc_prefix is None) != (rtc_weights is None):
+            raise ValueError("rtc_prefix and rtc_weights must be provided together")
         observation = _model.preprocess_observation(None, observation, train=False)
         # note that we use the convention more common in diffusion literature, where t=1 is noise and t=0 is the target
         # distribution. yes, this is the opposite of the pi0 paper, and I'm sorry.

@@ -85,10 +85,16 @@ class Policy(BasePolicy):
         rtc_enabled = inputs.pop("rtc_enabled", False)
         if not isinstance(rtc_enabled, bool | np.bool_):
             raise ValueError("rtc_enabled must be boolean")
+        rtc_enabled = bool(rtc_enabled)
         leftover = inputs.pop("prev_chunk_left_over", None)
         inference_delay = inputs.pop("inference_delay", 0)
+        if isinstance(inference_delay, bool | np.bool_) or not isinstance(inference_delay, int | np.integer) or inference_delay < 0:
+            raise ValueError("inference_delay must be a non-negative integer")
+        inference_delay = int(inference_delay)
         if rtc_enabled and self._rtc_config is None:
             raise ValueError("RTC requested but this policy was not started with RTC enabled")
+        if not rtc_enabled and (leftover is not None or inference_delay > 0):
+            raise ValueError("RTC fields require rtc_enabled=True")
         wire_action_dim = 0
         if rtc_enabled and leftover is not None:
             leftover = np.asarray(leftover, dtype=np.float32)
@@ -117,18 +123,15 @@ class Policy(BasePolicy):
                 inference_delay=inference_delay if rtc_enabled else 0,
                 config=self._rtc_config,
             )
-            valid = (
-                0
-                if transformed_prefix is None or not rtc_enabled
-                else min(len(transformed_prefix), self._action_horizon)
-            )
-            guided_delay = int(inference_delay) if valid else 0
-            rtc_info = {
-                "delay_steps": guided_delay,
-                "prefix_steps": valid,
-                "soft_overlap_requested": self._rtc_config.soft_overlap_steps,
-                "soft_overlap_applied": max(0, min(self._rtc_config.soft_overlap_steps, valid - guided_delay)),
-            }
+            if rtc_enabled:
+                valid = 0 if transformed_prefix is None else min(len(transformed_prefix), self._action_horizon)
+                guided_delay = inference_delay if valid else 0
+                rtc_info = {
+                    "delay_steps": guided_delay,
+                    "prefix_steps": valid,
+                    "soft_overlap_requested": self._rtc_config.soft_overlap_steps,
+                    "soft_overlap_applied": max(0, min(self._rtc_config.soft_overlap_steps, valid - guided_delay)),
+                }
             # Fixed shapes even for the first chunk; warmup compiles the guided branch.
             if self._is_pytorch_model:
                 prefix = torch.from_numpy(prefix).to(self._pytorch_device)[None, ...]

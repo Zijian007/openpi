@@ -183,9 +183,9 @@ def validate_manifest(raw: Any) -> dict[str, Any]:
     resolved_policy = policy_contract_lib.resolve_policy(policy_raw, horizon=horizon)
 
     state_dim = _state_dimension(resolved_policy, arm)
-    if state_dim > 32 and not model["discrete_state_input"]:
+    if state_dim > 0 and not model["discrete_state_input"]:
         raise ValueError(
-            f"manifest.model.discrete_state_input must be true when state dimension ({state_dim}) exceeds 32"
+            f"manifest.model.discrete_state_input must be true for Pi0.5 when state dimension ({state_dim}) > 0"
         )
     if state_dim == 0 and model["discrete_state_input"]:
         raise ValueError("manifest.model.discrete_state_input must be false when state dimension is 0 (vision-only)")
@@ -267,13 +267,18 @@ def _find_norm_stats_file(assets_dir: Path, asset_id: str | None = None) -> Path
         preferred = assets_dir / asset_id / NORM_STATS_FILENAME
         if preferred.is_file():
             return preferred
+        matches = sorted(assets_dir.glob(f"**/{NORM_STATS_FILENAME}")) if assets_dir.is_dir() else []
+        available = [str(path.relative_to(assets_dir)) for path in matches]
+        raise FileNotFoundError(
+            f"Expected {preferred} for asset_id={asset_id!r}; available={available}"
+        )
     matches = sorted(assets_dir.glob(f"**/{NORM_STATS_FILENAME}")) if assets_dir.is_dir() else []
     if len(matches) == 1:
         return matches[0]
     if not matches:
         raise FileNotFoundError(f"Could not find {NORM_STATS_FILENAME} under {assets_dir}")
     raise FileNotFoundError(
-        f"Multiple {NORM_STATS_FILENAME} files found under {assets_dir} and asset_id={asset_id!r} did not match"
+        f"Multiple {NORM_STATS_FILENAME} files found under {assets_dir} and no asset_id was specified"
     )
 
 

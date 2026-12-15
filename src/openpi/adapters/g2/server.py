@@ -26,18 +26,37 @@ def _warmup_jpeg_transport(metadata: Metadata) -> None:
     if metadata["image_encoding"] != "jpeg" or not metadata["required_cameras"]:
         return
     start = time.monotonic()
-    pixels = np.random.default_rng(0).integers(0, 256, (224, 224, 3), dtype=np.uint8)
-    images = dict.fromkeys(metadata["required_cameras"], encode_jpeg(pixels))
+    rng = np.random.default_rng(0)
+    image_sizes = metadata.get("image_sizes") or {}
+    images = {}
+    for camera in metadata["required_cameras"]:
+        h, w = image_sizes.get(camera, [224, 224])
+        pixels = rng.integers(0, 256, (int(h), int(w), 3), dtype=np.uint8)
+        images[camera] = encode_jpeg(pixels)
     for step in range(2):
         decode_start = time.monotonic()
         decode_images(images, {**metadata, "image_sizes": {}})
         logger.info(
-            "JPEG transport warmup step=%d decode_ms=%.3f images=%dx224x224",
+            "JPEG transport warmup step=%d decode_ms=%.3f images=%d",
             step + 1,
             (time.monotonic() - decode_start) * 1000,
             len(images),
         )
     logger.info("JPEG transport warmup complete total_ms=%.3f", (time.monotonic() - start) * 1000)
+
+
+def _resolve_image_sizes(checkpoint_metadata: Mapping[str, Any], camera_names: list[str]) -> dict[str, list[int]]:
+    explicit_sizes = checkpoint_metadata.get("image_sizes")
+    default_size = checkpoint_metadata.get("image_size") or [224, 224]
+    default_hw = [int(default_size[0]), int(default_size[1])]
+    if isinstance(explicit_sizes, Mapping):
+        return {
+            camera: [int(explicit_sizes[camera][0]), int(explicit_sizes[camera][1])]
+            if camera in explicit_sizes
+            else list(default_hw)
+            for camera in camera_names
+        }
+    return {camera: list(default_hw) for camera in camera_names}
 
 
 def connection_metadata(
@@ -69,6 +88,16 @@ def connection_metadata(
         raise ValueError(
             f"Checkpoint action_horizon={declared_horizon} disagrees with policy_contract timing.action_horizon={action_horizon}"
         )
+    extensions: dict[str, Any] = {"backend": "openpi", "response_mode": "full_chunk"}
+    if checkpoint_metadata.get("policy_type"):
+        extensions["policy_type"] = str(checkpoint_metadata["policy_type"])
+    if checkpoint_metadata.get("checkpoint_id"):
+        extensions["checkpoint_id"] = str(checkpoint_metadata["checkpoint_id"])
+    rtc_supported = bool(checkpoint_metadata.get("rtc_supported", False))
+    if rtc_supported:
+        for rtc_key in ("rtc_soft_overlap_steps", "rtc_max_guidance_weight", "rtc_prefix_weighting"):
+            if rtc_key in checkpoint_metadata and checkpoint_metadata[rtc_key] is not None:
+                extensions[rtc_key] = checkpoint_metadata[rtc_key]
     return {
         **capabilities,
         "action_horizon": action_horizon,
@@ -76,9 +105,9 @@ def connection_metadata(
         "image_encoding": image_encoding,
         "required_cameras": camera_names,
         "image_resize": "letterbox",
-        "image_sizes": {camera: [224, 224] for camera in camera_names},
-        "rtc_supported": bool(checkpoint_metadata.get("rtc_supported", False)),
-        "extensions": {"backend": "openpi", "response_mode": "full_chunk"},
+        "image_sizes": _resolve_image_sizes(checkpoint_metadata, camera_names),
+        "rtc_supported": rtc_supported,
+        "extensions": extensions,
     }
 
 

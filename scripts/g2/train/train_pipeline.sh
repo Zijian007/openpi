@@ -16,10 +16,9 @@
 # 常用环境变量：CUDA_VISIBLE_DEVICES、G2_LOCAL_CONFIG（设为空串可跳过 local.yaml）
 set -euo pipefail
 
-# 默认训练 YAML（相对仓库根目录）；传第一个位置参数或 --config PATH 可覆盖。
-G2_TRAIN_CONFIG="/home/zijianwang/openpi/scripts/g2/configs/train/omnipicker_unload.yaml"
-
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/_env.sh"
+# 默认训练 YAML（相对仓库根目录）；传第一个位置参数、--config PATH 或设置 G2_TRAIN_CONFIG 可覆盖。
+: "${G2_TRAIN_CONFIG:=${G2_OPENPI_PROJECT_ROOT}/scripts/g2/configs/train/omnipicker_unload.yaml}"
 if [[ $# -gt 0 && "$1" != -* ]]; then
   set -- --config "$1" "${@:2}"
 fi

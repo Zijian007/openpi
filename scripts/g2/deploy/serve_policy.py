@@ -45,6 +45,15 @@ def create_policy(args: Args):
     )
 
 
+def _identity_pose20():
+    import numpy as np
+
+    pose = np.zeros(20, np.float32)
+    pose[3:9] = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    pose[13:19] = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    return pose
+
+
 def _warmup_observation(policy) -> dict:
     """Synthetic observation using only fields the checkpoint contract declares."""
     import numpy as np
@@ -54,18 +63,21 @@ def _warmup_observation(policy) -> dict:
 
     wire = connection_metadata(policy.metadata)
     spec = wire["observation_spec"]
-    blank = np.zeros((224, 224, 3), np.uint8)
-    obs = {CAMERA_OBSERVATION_KEYS[camera]: blank.copy() for camera in wire["required_cameras"]}
+    image_sizes = wire.get("image_sizes") or {}
+    obs = {}
+    for camera in wire["required_cameras"]:
+        h, w = image_sizes.get(camera, [224, 224])
+        obs[CAMERA_OBSERVATION_KEYS[camera]] = np.zeros((int(h), int(w), 3), np.uint8)
     if spec["prompt"]:
         obs["prompt"] = "warmup"
-    pose = np.zeros(20, np.float32)
+    pose = _identity_pose20()
     joint = np.zeros(16, np.float32)
-    if spec["pose"]:
-        obs["observation/pose"] = pose.copy()
-        obs["observation/state"] = pose.copy()
     if spec["joint"]:
         obs["observation/joint"] = joint.copy()
-        obs.setdefault("observation/state", joint.copy())
+        obs["observation/state"] = joint.copy()
+    if spec["pose"]:
+        obs["observation/pose"] = pose.copy()
+        obs.setdefault("observation/state", pose.copy())
     count = spec["history_steps"]
     for key in spec["context_keys"]:
         if key in ("command_pose", "previous_command_pose", "object_pose", "start_pose"):
@@ -80,7 +92,8 @@ def _warmup_observation(policy) -> dict:
             obs["observation/joint_history"] = np.stack([joint] * count)
         elif key == "image_history":
             for camera in wire["required_cameras"]:
-                obs[CAMERA_OBSERVATION_KEYS[camera]] = np.stack([blank] * count)
+                h, w = image_sizes.get(camera, [224, 224])
+                obs[CAMERA_OBSERVATION_KEYS[camera]] = np.zeros((count, int(h), int(w), 3), np.uint8)
     return obs
 
 

@@ -68,6 +68,9 @@ def _build_policy_metadata(
     *,
     arm: str,
     cameras: tuple[str, ...],
+    image_size: list[int] | tuple[int, int] = (224, 224),
+    policy_type: str = "pi05",
+    checkpoint_id: str | None = None,
     base_metadata: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], int]:
     action_dim, wire_dim = ActionCodec(policy_settings, arm).dimensions
@@ -75,6 +78,7 @@ def _build_policy_metadata(
     metadata = {
         **(base_metadata or {}),
         "backend": "openpi",
+        "policy_type": policy_type,
         "robot": "g2",
         "arm": arm,
         "action_dim": wire_dim,
@@ -83,9 +87,12 @@ def _build_policy_metadata(
         "policy_hz": timing["sample_hz"] / timing["stride_steps"],
         "policy_contract": copy.deepcopy(policy_settings),
         "required_cameras": list(g2_config.cameras_for_arm(arm, cameras)),
+        "image_size": [int(image_size[0]), int(image_size[1])],
         "requires_joint_state": g2_config.needs_joint_state(policy_settings),
         "requires_prompt": True,
     }
+    if checkpoint_id:
+        metadata["checkpoint_id"] = checkpoint_id
     return metadata, action_dim
 
 
@@ -96,11 +103,9 @@ def _resolve_bundle_tokenizer_path(bundle_dir: Path, manifest: dict[str, Any]) -
     candidate = bundle_dir / rel
     if candidate.is_file():
         return candidate
-    logger.warning(
-        "Bundled tokenizer %s not found; falling back to default OpenPI tokenizer cache.",
-        candidate,
+    raise FileNotFoundError(
+        f"Deploy bundle manifest declares tokenizer={rel!r}, but {candidate} does not exist"
     )
-    return None
 
 
 def _create_policy_from_bundle(
@@ -125,8 +130,19 @@ def _create_policy_from_bundle(
     policy_settings = copy.deepcopy(manifest["policy"])
     image_h, image_w = manifest["image_size"]
     input_layout = manifest["model"]["input_layout"]
+    provenance = manifest.get("provenance") or {}
+    exp_name = provenance.get("experiment_name")
+    step = provenance.get("step")
+    checkpoint_id = f"{exp_name}:step_{step}" if exp_name is not None and step is not None else bundle_dir.name
 
-    metadata, action_dim = _build_policy_metadata(policy_settings, arm=arm, cameras=cameras)
+    metadata, action_dim = _build_policy_metadata(
+        policy_settings,
+        arm=arm,
+        cameras=cameras,
+        image_size=(image_h, image_w),
+        policy_type=manifest["model"]["type"],
+        checkpoint_id=checkpoint_id,
+    )
 
     logger.info("Loading G2 deploy bundle from %s...", bundle_dir)
     model = model_config.load(_model.restore_params(bundle_dir / "params", dtype=jnp.bfloat16))
@@ -182,8 +198,9 @@ def create_trained_policy(checkpoint_dir, **kwargs) -> G2Policy:
             f"or assets/{g2_config.CHECKPOINT_CONFIG} (training checkpoint) in {checkpoint_dir}"
         )
     payload = g2_config.read_yaml(snapshot)
+    normalized_settings = g2_config.normalize_settings(payload["settings"])
     train_config = g2_config.build_train_config(
-        g2_config.normalize_settings(payload["settings"]),
+        normalized_settings,
         tuple(payload["extra_args"]),
         saved_asset_id=payload.get("asset_id"),
     )
@@ -192,10 +209,16 @@ def create_trained_policy(checkpoint_dir, **kwargs) -> G2Policy:
 
     arm = train_config.data.arm
     settings = copy.deepcopy(train_config.data.policy)
+    step: int | str = int(checkpoint_dir.name) if checkpoint_dir.name.isdecimal() else checkpoint_dir.name
+    checkpoint_id = f"{normalized_settings['experiment']['name']}:step_{step}"
+    img_size = list(normalized_settings["data"].get("image_size") or [224, 224])
     metadata, _ = _build_policy_metadata(
         settings,
         arm=arm,
         cameras=train_config.data.cameras,
+        image_size=img_size,
+        policy_type="pi05",
+        checkpoint_id=checkpoint_id,
         base_metadata=train_config.policy_metadata,
     )
     configured = dataclasses.replace(

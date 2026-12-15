@@ -413,6 +413,8 @@ class PI0Pytorch(nn.Module):
         dt = torch.tensor(dt, dtype=torch.float32, device=device)
 
         x_t = noise
+        if (rtc_prefix is None) != (rtc_weights is None):
+            raise ValueError("rtc_prefix and rtc_weights must be provided together")
         use_rtc = rtc_prefix is not None and bool(torch.any(rtc_weights != 0))
         time = torch.tensor(1.0, dtype=torch.float32, device=device)
         while time >= -dt / 2:

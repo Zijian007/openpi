@@ -536,8 +536,10 @@ def validate_settings(settings: dict[str, Any]) -> None:
     if settings["model"]["input_layout"] not in VALID_INPUT_LAYOUTS:
         raise ValueError(f"model.input_layout must be one of {VALID_INPUT_LAYOUTS}")
     dim = state_dimension(settings)
-    if dim > 32 and not settings["model"]["discrete_state_input"]:
-        raise ValueError("Combined/history states wider than 32 require discrete_state_input: true")
+    if dim > 0 and not settings["model"]["discrete_state_input"]:
+        raise ValueError(
+            "Pi0.5 has no continuous state token; enabled policy.state branches require model.discrete_state_input: true"
+        )
     if dim == 0 and settings["model"]["discrete_state_input"]:
         raise ValueError("Vision-only state (all policy.state branches disabled) requires model.discrete_state_input: false")
 

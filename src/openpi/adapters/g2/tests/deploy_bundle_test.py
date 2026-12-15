@@ -439,3 +439,53 @@ def test_export_push_bundle_runs_ssh_mkdir_and_rsync(tmp_path, monkeypatch):
             True,
         ),
     ]
+
+
+def test_find_norm_stats_rejects_silent_fallback_when_explicit_asset_id_missing(tmp_path):
+    assets_dir = tmp_path / "assets"
+    other = assets_dir / "other_asset_id"
+    other.mkdir(parents=True)
+    (other / g2_bundle.NORM_STATS_FILENAME).write_text("{}")
+
+    with pytest.raises(FileNotFoundError, match="expected_id"):
+        g2_bundle._find_norm_stats_file(assets_dir, asset_id="expected_id")  # noqa: SLF001
+
+    # Unspecified asset_id (legacy checkpoint) still resolves unique file.
+    assert g2_bundle._find_norm_stats_file(assets_dir, asset_id=None) == other / g2_bundle.NORM_STATS_FILENAME  # noqa: SLF001
+
+
+def test_missing_declared_bundle_tokenizer_fails_fast(tmp_path):
+    run_dir = tmp_path / "runs" / "tok_guard"
+    ckpt_dir, _ = _create_fake_training_checkpoint(run_dir, step=1000)
+    fake_tok = tmp_path / "tok.model"
+    fake_tok.write_bytes(b"tok")
+    bundle_dir = tmp_path / "bundle_tok"
+    g2_bundle.export_deploy_bundle(ckpt_dir, bundle_dir, tokenizer_source=fake_tok)
+    (bundle_dir / g2_bundle.TOKENIZER_RELPATH).unlink()
+
+    manifest = g2_bundle.read_manifest(bundle_dir)
+    with pytest.raises(FileNotFoundError, match="tokenizer"):
+        g2_policy._resolve_bundle_tokenizer_path(bundle_dir, manifest)  # noqa: SLF001
+
+
+def test_pi05_rejects_discrete_state_input_false_when_state_branches_enabled(tmp_path):
+    run_dir = tmp_path / "runs" / "state_guard"
+    ckpt_dir, _ = _create_fake_training_checkpoint(run_dir, step=1000, arm="right", history_steps=1)
+    manifest = g2_bundle.build_manifest_from_checkpoint(ckpt_dir, include_tokenizer=False)
+    manifest["model"]["discrete_state_input"] = False
+    with pytest.raises(ValueError, match="discrete_state_input must be true"):
+        g2_bundle.validate_manifest(manifest)
+
+    bad_yaml = tmp_path / "bad_pi05_state.yaml"
+    bad_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {"name": "bad_state", "arm": "right"},
+                "policy": {"preset": "base_ase3_sgrip"},
+                "model": {"discrete_state_input": False},
+                "data": {"path": "vr/demo"},
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="discrete_state_input: true"):
+        g2_config.resolve_settings(g2_config.load_settings(bad_yaml, local_config=None), {})
