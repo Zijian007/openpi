@@ -13,26 +13,24 @@ Use the same config and step directory as ordinary inference:
 ```bash
 bash scripts/g2/deploy/serve_policy.sh \
   --policy.dir /path/to/existing/checkpoint/step \
-  --port 8001 --rtc --rtc-soft-overlap-steps 5 --rtc-guidance 10
+  --port 8001 --rtc --rtc-soft-overlap-steps 5 --rtc-max-guidance-weight 10
 ```
 
-Checkpoint semantics come from `assets/g2_train_config.yaml`. `configs/deploy.yaml` already sets port 8001 and RTC; the flags above only override that file. Deployment requires the training snapshot in `assets/g2_train_config.yaml`; checkpoints without it are rejected.
+Checkpoint semantics come from `assets/g2_train_config.yaml`. `configs/deploy/g2_pi05.yaml` already sets port 8001 and `server.rtc`; the flags above only override that file. Deployment requires the training snapshot in `assets/g2_train_config.yaml`; checkpoints without it are rejected.
 
 Warmup runs both ordinary and guided inference before opening the port. Metadata
 advertises `rtc_supported`, `rtc_protocol`, `rtc_soft_overlap_steps`,
 `rtc_prefix_weighting=delay_plus_soft_overlap`, and `rtc_max_guidance_weight`.
-Starting without `--rtc` keeps ordinary inference;
+Starting with `--no-rtc` disables RTC and keeps ordinary inference;
 clients that request RTC will fail explicitly rather than silently ignoring it.
 
 ## wholebody client
 
 ```bash
 cd /home/agi/wholebody
-MODE=smoke RTC=true bash launcher/real/start_openpi_pi05_infer.sh
-RTC=true INFERENCE_DELAY=0 bash launcher/real/start_openpi_pi05_infer.sh \
-  --profile fake --max-ticks 100
-RTC=true INFERENCE_DELAY=0 bash launcher/real/start_openpi_pi05_infer.sh \
-  --dry-run true --force-control no
+MODE=smoke bash launcher/real/start_openpi_pi05_policy.sh --rtc true
+bash launcher/real/start_openpi_pi05_policy.sh --profile fake --judge false --rtc true --rtc-min-delay-steps 0 --max-ticks 100
+bash launcher/real/start_openpi_pi05_policy.sh --dry-run true --rtc true --rtc-min-delay-steps 0 --motion-action keep
 ```
 
 Smoke checks connection/ordinary first-chunk inference. Fake uses synthetic
@@ -61,13 +59,13 @@ one, followed by `--rtc-soft-overlap-steps` linearly decaying weights. For delay
 1/6 for steps 13–17, then zero. The overlap width remains 5 when delay changes.
 If the prefix ends early, unavailable weights are masked without changing the
 decay slope. The response's `rtc_info` reports requested/applied overlap length.
-Guidance is capped by `--rtc-guidance`; weight one is not a hard action clamp.
+Guidance is capped by `--rtc-max-guidance-weight`; weight one is not a hard action clamp.
 
 The old absolute `--rtc-horizon` has been removed. Migrate to an explicit soft
 width, e.g. 5; copying an old horizon of 18 into the new parameter would change
 its meaning. The G2 wire fields remain unchanged.
 
-`INFERENCE_DELAY=0` estimates the delay from the largest of the last five measured
+`infer.rtc.min_delay_steps=0` (`--rtc-min-delay-steps 0`) estimates the delay from the largest of the last five measured
 observation-to-inference latencies, minus the first-target offset, rounded up to
 target steps plus one guard row. Targets still in the future need no locked
 prefix. A positive value sets a minimum observation-to-response duration in
@@ -79,20 +77,20 @@ chunks wait until their scheduled start while the old trajectory continues or
 holds. An expired committed prefix requests fresh observation/inference; startup
 timeouts and bounded holding still stop a run with no usable responses.
 
-Client `replan_after_steps` independently sets the nominal interval between
-observation starts. With execution_steps 50 and replan_after_steps 13, refill
-triggers at 37 remaining steps; elapsed steps trimmed on arrival count toward
-the interval. At 30 Hz this is about 0.433 s. If inference takes longer, request
+Client `schedule.replan_interval_steps` independently sets the nominal interval between
+observation starts. With `schedule.max_chunk_steps` 50 and `replan_interval_steps` 20, refill
+triggers at 30 remaining steps; elapsed steps trimmed on arrival count toward
+the interval. At 30 Hz this is about 0.667 s. If inference takes longer, request
 the next chunk immediately after arrival; there is only one request in flight.
-The scheduler validates the interval against the resolved execution_steps.
-Omitting `replan_after_steps` refills at half of execution_steps. Neither
-setting changes model horizon.
+The scheduler validates the interval against the resolved `max_chunk_steps`.
+Setting `replan_interval_steps: null` explicitly refills at half of `max_chunk_steps` (omitting the key in a preset inherits `base.yaml`'s 20). Neither setting changes model horizon.
 
-The wholebody baseline uses interval 13, delay floor 13 and bridge 0.08 s; the
-server defaults to soft overlap 5 and guidance 10. These are separate controls,
-not a single execution horizon. Do not change `policy_hz` independently of the
-checkpoint's action sampling frequency (sample_hz / stride_steps). Logs include prefix/estimated/actual delay plus
-`[pi05 RTC guidance]` with applied soft overlap, and warn if it is truncated.
+The wholebody OpenPI preset uses `schedule.handover_blend_s: 0.0` and
+`rtc.min_delay_steps: 0` (dynamic delay estimation), while the server defaults
+to `server.rtc.soft_overlap_steps: 5` and `max_guidance_weight: 10.0`. These
+are separate controls, not a single execution horizon. Do not change `policy_hz`
+independently of the checkpoint's action sampling frequency (sample_hz / stride_steps).
+Per-chunk timings, RTC decisions, and handover jumps are written to `chunks.jsonl`.
 
 ## Tests
 

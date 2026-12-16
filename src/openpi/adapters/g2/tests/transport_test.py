@@ -112,7 +112,7 @@ def test_real_server_decodes_negotiated_images(encoding, image_encoding):
                 timing = response["server_timing"]
                 assert timing["decode_ms"] >= 0
                 assert timing["unpack_ms"] >= 0
-                assert timing["process_ms"] >= timing["infer_ms"] + timing["decode_ms"]
+                assert timing["total_ms"] >= timing["infer_ms"] + timing["decode_ms"]
 
     async def run():
         async with websockets.asyncio.server.serve(

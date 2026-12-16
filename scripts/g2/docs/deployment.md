@@ -72,6 +72,6 @@ CUDA_VISIBLE_DEVICES=0 bash scripts/g2/deploy/serve_policy.sh \
   --policy.dir /path/to/step_30000
 ```
 
-域控：`start_openpi_pi05_infer.sh`（`openpi_pi05_client`）。详见 [openpi-pi05-deploy-g2.md](../../../../g2_wzj_docs/ops/ml/openpi-pi05-deploy-g2.md)。
+域控：`launcher/real/start_openpi_pi05_policy.sh`（默认加载 `config_data/policy/openpi_pi05.yaml`）。详见 [openpi-pi05-deploy-g2.md](../../../../g2_wzj_docs/ops/ml/openpi-pi05-deploy-g2.md)。
 
 迁移不改变 step 目录内部的 `params/`、`train_state/` 和 `assets/`；旧路径兼容入口已清理，部署使用新的 runs/ 路径。已在本地对三组旧实验的最新 checkpoint 完成 GPU 加载、RTC 预热和 WebSocket smoke 推理验证。

@@ -80,6 +80,7 @@ class Policy(BasePolicy):
 
     @override
     def infer(self, obs: dict, *, noise: np.ndarray | None = None) -> dict:  # type: ignore[misc]
+        infer_start = time.monotonic()
         # Make a copy since transformations may modify the inputs in place.
         inputs = jax.tree.map(lambda x: x, obs)
         rtc_enabled = inputs.pop("rtc_enabled", False)
@@ -161,20 +162,24 @@ class Policy(BasePolicy):
             sample_kwargs["noise"] = noise
 
         observation = _model.Observation.from_dict(inputs)
-        start_time = time.monotonic()
+        sample_start = time.monotonic()
         outputs = {
             "state": inputs["state"],
             "actions": self._sample_actions(sample_rng_or_pytorch_device, observation, **sample_kwargs),
         }
-        model_time = time.monotonic() - start_time
         if self._is_pytorch_model:
             outputs = jax.tree.map(lambda x: np.asarray(x[0, ...].detach().cpu()), outputs)
         else:
             outputs = jax.tree.map(lambda x: np.asarray(x[0, ...]), outputs)
+        sample_end = time.monotonic()
 
         outputs = self._output_transform(outputs)
+        infer_end = time.monotonic()
         outputs["policy_timing"] = {
-            "infer_ms": model_time * 1000,
+            "preprocess_ms": (sample_start - infer_start) * 1000,
+            "sample_ms": (sample_end - sample_start) * 1000,
+            "postprocess_ms": (infer_end - sample_end) * 1000,
+            "infer_ms": (infer_end - infer_start) * 1000,
         }
         if rtc_info is not None:
             outputs["rtc_info"] = rtc_info

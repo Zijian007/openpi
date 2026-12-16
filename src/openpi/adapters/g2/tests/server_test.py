@@ -277,6 +277,95 @@ def test_connection_metadata_uses_checkpoint_image_size_and_exposes_model_identi
     assert meta["extensions"]["rtc_prefix_weighting"] == "delay_plus_soft_overlap"
 
 
+def test_load_deploy_config_parses_nested_rtc_and_rejects_flat_keys(tmp_path):
+    import importlib.util
+    from pathlib import Path
+    import sys
+
+    script_path = Path(__file__).resolve().parents[5] / "scripts" / "g2" / "deploy" / "serve_policy.py"
+    spec = importlib.util.spec_from_file_location("g2_serve_policy_cfg_test", script_path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+
+    default_cfg = Path(__file__).resolve().parents[5] / "scripts" / "g2" / "configs" / "deploy" / "g2_pi05.yaml"
+    args = module.load_deploy_config(default_cfg)
+    assert args.rtc is True
+    assert args.rtc_soft_overlap_steps == 5
+    assert args.rtc_max_guidance_weight == 10.0
+
+    legacy_yaml = tmp_path / "legacy.yaml"
+    legacy_yaml.write_text(
+        "checkpoint: /tmp/ckpt\n"
+        "server:\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8001\n"
+        "  image_encoding: jpeg\n"
+        "  warmup: true\n"
+        "  record: false\n"
+        "  rtc: true\n"
+        "  rtc_soft_overlap_steps: 5\n"
+        "  rtc_guidance: 10.0\n"
+        "runtime:\n"
+        "  gpus: [0]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="server config fields"):
+        module.load_deploy_config(legacy_yaml)
+
+    # Reject non-finite guidance, null host, invalid port, and invalid disabled-RTC fields.
+    bad_nan_yaml = tmp_path / "bad_nan.yaml"
+    bad_nan_yaml.write_text(
+        "checkpoint: /tmp/step\n"
+        "server:\n"
+        "  host: 0.0.0.0\n"
+        "  port: 8001\n"
+        "  image_encoding: jpeg\n"
+        "  warmup: true\n"
+        "  record: false\n"
+        "  rtc:\n"
+        "    enabled: false\n"
+        "    soft_overlap_steps: 5\n"
+        "    max_guidance_weight: .inf\n"
+        "runtime:\n"
+        "  gpus: [0]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="finite positive"):
+        module.load_deploy_config(bad_nan_yaml)
+
+    bad_host_yaml = tmp_path / "bad_host.yaml"
+    bad_host_yaml.write_text(
+        "checkpoint: /tmp/step\n"
+        "server:\n"
+        "  host: null\n"
+        "  port: 8001\n"
+        "  image_encoding: jpeg\n"
+        "  warmup: true\n"
+        "  record: false\n"
+        "  rtc:\n"
+        "    enabled: true\n"
+        "    soft_overlap_steps: 5\n"
+        "    max_guidance_weight: 10.0\n"
+        "runtime:\n"
+        "  gpus: [0]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="host must be a nonempty string"):
+        module.load_deploy_config(bad_host_yaml)
+
+    with pytest.raises(ValueError, match="port must be an integer"):
+        module.validate_args(module.Args(policy=module.Checkpoint(dir="/tmp/step"), port=0))
+    with pytest.raises(ValueError, match="rtc_soft_overlap_steps"):
+        module.validate_args(
+            module.Args(policy=module.Checkpoint(dir="/tmp/step"), rtc=False, rtc_soft_overlap_steps=-1)
+        )
+    with pytest.raises(ValueError, match="finite positive"):
+        module.validate_args(
+            module.Args(policy=module.Checkpoint(dir="/tmp/step"), rtc=False, rtc_max_guidance_weight=float("nan"))
+        )
+
+
 def test_warmup_observation_uses_valid_unit_rotations_and_matches_backend_state_priority():
     import importlib.util
     import sys

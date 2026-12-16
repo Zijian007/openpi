@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import logging
+import math
 import os
 from pathlib import Path
 import time
@@ -27,7 +28,7 @@ class Args:
     warmup: bool = True
     rtc: bool = True
     rtc_soft_overlap_steps: int = 5
-    rtc_guidance: float = 10.0
+    rtc_max_guidance_weight: float = 10.0
 
 
 def create_policy(args: Args):
@@ -39,7 +40,10 @@ def create_policy(args: Args):
     return policy_adapter.create_trained_policy(
         args.policy.dir,
         default_prompt=args.default_prompt,
-        rtc_config=RTCConfig(soft_overlap_steps=args.rtc_soft_overlap_steps, max_guidance_weight=args.rtc_guidance)
+        rtc_config=RTCConfig(
+            soft_overlap_steps=args.rtc_soft_overlap_steps,
+            max_guidance_weight=args.rtc_max_guidance_weight,
+        )
         if args.rtc
         else None,
     )
@@ -132,6 +136,31 @@ def main(args: Args) -> None:
     ).serve_forever()
 
 
+def validate_args(args: Args) -> Args:
+    if not isinstance(args.policy.dir, str) or not args.policy.dir.strip():
+        raise ValueError("policy.dir must be a nonempty path")
+    if not isinstance(args.host, str) or not args.host.strip():
+        raise ValueError("host must be a nonempty string")
+    if type(args.port) is not int or not 0 < args.port < 65536:
+        raise ValueError("port must be an integer in [1, 65535]")
+    if args.image_encoding not in ("jpeg", "raw"):
+        raise ValueError("image_encoding must be jpeg or raw")
+    for field in ("warmup", "record", "rtc"):
+        if type(getattr(args, field)) is not bool:
+            raise ValueError(f"{field} must be boolean")
+    if type(args.rtc_soft_overlap_steps) is not int or args.rtc_soft_overlap_steps < 0:
+        raise ValueError("rtc_soft_overlap_steps must be a non-negative integer")
+    max_guidance = args.rtc_max_guidance_weight
+    if (
+        isinstance(max_guidance, bool)
+        or not isinstance(max_guidance, (int, float))
+        or not math.isfinite(max_guidance)
+        or max_guidance <= 0
+    ):
+        raise ValueError("rtc_max_guidance_weight must be a finite positive number")
+    return dataclasses.replace(args, rtc_max_guidance_weight=float(max_guidance))
+
+
 def load_deploy_config(path: Path, *, apply_runtime: bool = False) -> Args:
     """Deployment owns process settings; model semantics come from checkpoint assets."""
     from openpi.adapters.g2.config import read_yaml
@@ -141,9 +170,13 @@ def load_deploy_config(path: Path, *, apply_runtime: bool = False) -> Args:
     if set(raw) != allowed:
         raise ValueError(f"deployment config fields must be {sorted(allowed)}")
     server, runtime = raw["server"], raw["runtime"]
-    server_keys = {"host", "port", "image_encoding", "warmup", "record", "rtc", "rtc_soft_overlap_steps", "rtc_guidance"}
+    server_keys = {"host", "port", "image_encoding", "warmup", "record", "rtc"}
     if not isinstance(server, dict) or set(server) != server_keys:
         raise ValueError(f"server config fields must be {sorted(server_keys)}")
+    rtc = server["rtc"]
+    rtc_keys = {"enabled", "soft_overlap_steps", "max_guidance_weight"}
+    if not isinstance(rtc, dict) or set(rtc) != rtc_keys:
+        raise ValueError(f"server.rtc config fields must be {sorted(rtc_keys)}")
     gpus = runtime.get("gpus") if isinstance(runtime, dict) else None
     if (
         not isinstance(runtime, dict)
@@ -154,19 +187,22 @@ def load_deploy_config(path: Path, *, apply_runtime: bool = False) -> Args:
         or len(set(gpus)) != len(gpus)
     ):
         raise ValueError("runtime.gpus must be a nonempty list of unique nonnegative GPU IDs")
-    checkpoint = raw["checkpoint"]
-    if not isinstance(checkpoint, str) or not checkpoint.strip():
-        raise ValueError("checkpoint must be a nonempty path")
-    if type(server["port"]) is not int or not 0 < server["port"] < 65536:
-        raise ValueError("port must be an integer in [1, 65535]")
-    if server["image_encoding"] not in ("jpeg", "raw"):
-        raise ValueError("image_encoding must be jpeg or raw")
-    for field in ("warmup", "record", "rtc"):
-        if type(server[field]) is not bool:
-            raise ValueError(f"{field} must be boolean")
+    args = validate_args(
+        Args(
+            policy=Checkpoint(dir=raw["checkpoint"]),
+            host=server["host"],
+            port=server["port"],
+            image_encoding=server["image_encoding"],
+            warmup=server["warmup"],
+            record=server["record"],
+            rtc=rtc["enabled"],
+            rtc_soft_overlap_steps=rtc["soft_overlap_steps"],
+            rtc_max_guidance_weight=rtc["max_guidance_weight"],
+        )
+    )
     if apply_runtime:
         os.environ.setdefault("CUDA_VISIBLE_DEVICES", ",".join(map(str, gpus)))
-    return Args(policy=Checkpoint(dir=checkpoint), **server)
+    return args
 
 
 def cli(argv: list[str] | None = None) -> None:
@@ -179,7 +215,7 @@ def cli(argv: list[str] | None = None) -> None:
     parser.add_argument("--config", "--deploy-config", dest="deploy_config", type=Path, default=DEFAULT_DEPLOY_CONFIG)
     known, remaining = parser.parse_known_args(argv)
     defaults = load_deploy_config(known.deploy_config, apply_runtime=True)
-    main(
+    merged = validate_args(
         tyro.cli(
             Args,
             args=remaining,
@@ -187,6 +223,7 @@ def cli(argv: list[str] | None = None) -> None:
             description="G2 policy server. Select deployment YAML with --config PATH (alias: --deploy-config).",
         )
     )
+    main(merged)
 
 
 if __name__ == "__main__":
