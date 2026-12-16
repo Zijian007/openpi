@@ -7,24 +7,33 @@ weights so changing leftover lengths does not trigger JAX recompilation.
 
 from collections.abc import Callable
 import dataclasses
+from typing import Literal, TypeAlias
 
 import numpy as np
 
 PROTOCOL = "openpi.rtc.v1"
+PrefixAttentionSchedule: TypeAlias = Literal["linear", "exp"]
+PREFIX_ATTENTION_SCHEDULES: tuple[PrefixAttentionSchedule, ...] = ("linear", "exp")
 
 
 @dataclasses.dataclass(frozen=True)
 class RTCConfig:
-    soft_overlap_steps: int = 5
+    soft_overlap_steps: int | None = 5
     max_guidance_weight: float = 10.0
+    prefix_attention_schedule: PrefixAttentionSchedule = "linear"
 
     def __post_init__(self):
-        if (
+        if self.soft_overlap_steps is not None and (
             isinstance(self.soft_overlap_steps, bool)
             or not isinstance(self.soft_overlap_steps, (int, np.integer))
             or self.soft_overlap_steps < 0
         ):
-            raise ValueError("RTC soft_overlap_steps must be a nonnegative integer")
+            raise ValueError("RTC soft_overlap_steps must be null or a nonnegative integer")
+        if self.prefix_attention_schedule not in PREFIX_ATTENTION_SCHEDULES:
+            raise ValueError(
+                f"RTC prefix_attention_schedule must be one of {PREFIX_ATTENTION_SCHEDULES}, "
+                f"got {self.prefix_attention_schedule!r}"
+            )
         if not np.isfinite(self.max_guidance_weight) or self.max_guidance_weight <= 0:
             raise ValueError("RTC max_guidance_weight must be finite and positive")
 
@@ -52,15 +61,26 @@ def prepare_prefix(
     if inference_delay >= action_horizon or inference_delay > valid:
         raise ValueError("RTC delay exceeds the available prefix/prediction horizon")
     prefix[:valid] = actions[:valid]
-    end = min(valid, inference_delay + config.soft_overlap_steps)
-    # Guide the estimated committed prefix, then a fixed-width soft overlap.
-    # When the available prefix is short, keep the original decay slope and
-    # mask unavailable steps; do not stretch/compress the transition.
+    if config.soft_overlap_steps is None:
+        overlap_width = valid - inference_delay
+        end = valid
+    else:
+        overlap_width = int(config.soft_overlap_steps)
+        end = min(valid, inference_delay + overlap_width)
+    # Guide the estimated committed prefix, then a soft overlap.
+    # When soft_overlap_steps is fixed and the available prefix is short, keep the
+    # original decay slope and mask unavailable steps; when null, span all remaining
+    # prefix steps [inference_delay, valid) (equivalent to PI's H - s overlap window).
     temporal = np.zeros(action_horizon, dtype=np.float32)
     temporal[:inference_delay] = 1.0
-    if end > inference_delay:
-        offsets = np.arange(1, end - inference_delay + 1, dtype=np.float32)
-        temporal[inference_delay:end] = 1 - offsets / (config.soft_overlap_steps + 1)
+    if end > inference_delay and overlap_width > 0:
+        offsets = np.arange(1, end - inference_delay + 1, dtype=np.float64)
+        decay = 1.0 - offsets / (overlap_width + 1)
+        if config.prefix_attention_schedule == "exp":
+            # Physical-Intelligence/real-time-chunking-kinetix exponential soft mask:
+            # w_exp = w * (exp(w) - 1) / (e - 1), concave decay staying high near k=delay.
+            decay = decay * np.expm1(decay) / (np.e - 1.0)
+        temporal[inference_delay:end] = decay.astype(np.float32)
     weights[:, :wire_action_dim] = temporal[:, None]
     return prefix, weights
 

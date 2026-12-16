@@ -10,7 +10,8 @@ server:
   record: false
   rtc:
     enabled: true
-    soft_overlap_steps: 5
+    soft_overlap_steps: null         # null = 使用客户端剩余前缀全重叠窗 [delay, valid)；设整数可固定窗宽
+    prefix_attention_schedule: exp   # exp（PI/LeRobot 指数软掩码）| linear（线性软掩码）
     max_guidance_weight: 10.0
 runtime:
   gpus: [0]

@@ -265,6 +265,7 @@ def test_connection_metadata_uses_checkpoint_image_size_and_exposes_model_identi
             "checkpoint_id": "demo_exp:step_1000",
             "rtc_supported": True,
             "rtc_soft_overlap_steps": 5,
+            "rtc_prefix_attention_schedule": "exp",
             "rtc_max_guidance_weight": 10.0,
             "rtc_prefix_weighting": "delay_plus_soft_overlap",
         }
@@ -273,8 +274,24 @@ def test_connection_metadata_uses_checkpoint_image_size_and_exposes_model_identi
     assert meta["extensions"]["policy_type"] == "pi05"
     assert meta["extensions"]["checkpoint_id"] == "demo_exp:step_1000"
     assert meta["extensions"]["rtc_soft_overlap_steps"] == 5
+    assert meta["extensions"]["rtc_prefix_attention_schedule"] == "exp"
     assert meta["extensions"]["rtc_max_guidance_weight"] == 10.0
     assert meta["extensions"]["rtc_prefix_weighting"] == "delay_plus_soft_overlap"
+
+    meta_full_overlap = connection_metadata(
+        {
+            "policy_contract": contract,
+            "required_cameras": ["head_color"],
+            "rtc_supported": True,
+            "rtc_soft_overlap_steps": None,
+            "rtc_prefix_attention_schedule": "exp",
+            "rtc_max_guidance_weight": 10.0,
+            "rtc_prefix_weighting": "delay_plus_soft_overlap",
+        }
+    )
+    assert "rtc_soft_overlap_steps" in meta_full_overlap["extensions"]
+    assert meta_full_overlap["extensions"]["rtc_soft_overlap_steps"] is None
+    assert meta_full_overlap["extensions"]["rtc_prefix_attention_schedule"] == "exp"
 
 
 def test_load_deploy_config_parses_nested_rtc_and_rejects_flat_keys(tmp_path):
@@ -291,7 +308,8 @@ def test_load_deploy_config_parses_nested_rtc_and_rejects_flat_keys(tmp_path):
     default_cfg = Path(__file__).resolve().parents[5] / "scripts" / "g2" / "configs" / "deploy" / "g2_pi05.yaml"
     args = module.load_deploy_config(default_cfg)
     assert args.rtc is True
-    assert args.rtc_soft_overlap_steps == 5
+    assert args.rtc_soft_overlap_steps is None
+    assert args.rtc_prefix_attention_schedule == "exp"
     assert args.rtc_max_guidance_weight == 10.0
 
     legacy_yaml = tmp_path / "legacy.yaml"
@@ -326,6 +344,7 @@ def test_load_deploy_config_parses_nested_rtc_and_rejects_flat_keys(tmp_path):
         "  rtc:\n"
         "    enabled: false\n"
         "    soft_overlap_steps: 5\n"
+        "    prefix_attention_schedule: exp\n"
         "    max_guidance_weight: .inf\n"
         "runtime:\n"
         "  gpus: [0]\n",
@@ -346,6 +365,7 @@ def test_load_deploy_config_parses_nested_rtc_and_rejects_flat_keys(tmp_path):
         "  rtc:\n"
         "    enabled: true\n"
         "    soft_overlap_steps: 5\n"
+        "    prefix_attention_schedule: exp\n"
         "    max_guidance_weight: 10.0\n"
         "runtime:\n"
         "  gpus: [0]\n",
@@ -359,6 +379,10 @@ def test_load_deploy_config_parses_nested_rtc_and_rejects_flat_keys(tmp_path):
     with pytest.raises(ValueError, match="rtc_soft_overlap_steps"):
         module.validate_args(
             module.Args(policy=module.Checkpoint(dir="/tmp/step"), rtc=False, rtc_soft_overlap_steps=-1)
+        )
+    with pytest.raises(ValueError, match="rtc_prefix_attention_schedule"):
+        module.validate_args(
+            module.Args(policy=module.Checkpoint(dir="/tmp/step"), rtc=False, rtc_prefix_attention_schedule="cosine")
         )
     with pytest.raises(ValueError, match="finite positive"):
         module.validate_args(

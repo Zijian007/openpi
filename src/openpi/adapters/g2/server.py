@@ -95,7 +95,13 @@ def connection_metadata(
         extensions["checkpoint_id"] = str(checkpoint_metadata["checkpoint_id"])
     rtc_supported = bool(checkpoint_metadata.get("rtc_supported", False))
     if rtc_supported:
-        for rtc_key in ("rtc_soft_overlap_steps", "rtc_max_guidance_weight", "rtc_prefix_weighting"):
+        if "rtc_soft_overlap_steps" in checkpoint_metadata:
+            extensions["rtc_soft_overlap_steps"] = checkpoint_metadata["rtc_soft_overlap_steps"]
+        for rtc_key in (
+            "rtc_prefix_attention_schedule",
+            "rtc_max_guidance_weight",
+            "rtc_prefix_weighting",
+        ):
             if rtc_key in checkpoint_metadata and checkpoint_metadata[rtc_key] is not None:
                 extensions[rtc_key] = checkpoint_metadata[rtc_key]
     return {

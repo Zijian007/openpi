@@ -60,6 +60,7 @@ class Policy(BasePolicy):
             self._metadata.update(
                 rtc_protocol=_rtc.PROTOCOL,
                 rtc_soft_overlap_steps=rtc_config.soft_overlap_steps,
+                rtc_prefix_attention_schedule=rtc_config.prefix_attention_schedule,
                 rtc_prefix_weighting="delay_plus_soft_overlap",
                 rtc_max_guidance_weight=rtc_config.max_guidance_weight,
             )
@@ -127,11 +128,17 @@ class Policy(BasePolicy):
             if rtc_enabled:
                 valid = 0 if transformed_prefix is None else min(len(transformed_prefix), self._action_horizon)
                 guided_delay = inference_delay if valid else 0
+                requested_overlap = self._rtc_config.soft_overlap_steps
+                available_overlap = max(0, valid - guided_delay)
+                applied_overlap = (
+                    available_overlap if requested_overlap is None else min(requested_overlap, available_overlap)
+                )
                 rtc_info = {
                     "delay_steps": guided_delay,
                     "prefix_steps": valid,
-                    "soft_overlap_requested": self._rtc_config.soft_overlap_steps,
-                    "soft_overlap_applied": max(0, min(self._rtc_config.soft_overlap_steps, valid - guided_delay)),
+                    "soft_overlap_requested": requested_overlap,
+                    "soft_overlap_applied": applied_overlap,
+                    "prefix_attention_schedule": self._rtc_config.prefix_attention_schedule,
                 }
             # Fixed shapes even for the first chunk; warmup compiles the guided branch.
             if self._is_pytorch_model:

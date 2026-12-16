@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import time
+from typing import Literal
 
 
 @dataclasses.dataclass
@@ -27,7 +28,8 @@ class Args:
     record: bool = False
     warmup: bool = True
     rtc: bool = True
-    rtc_soft_overlap_steps: int = 5
+    rtc_soft_overlap_steps: int | None = None
+    rtc_prefix_attention_schedule: Literal["linear", "exp"] = "exp"
     rtc_max_guidance_weight: float = 10.0
 
 
@@ -42,6 +44,7 @@ def create_policy(args: Args):
         default_prompt=args.default_prompt,
         rtc_config=RTCConfig(
             soft_overlap_steps=args.rtc_soft_overlap_steps,
+            prefix_attention_schedule=args.rtc_prefix_attention_schedule,
             max_guidance_weight=args.rtc_max_guidance_weight,
         )
         if args.rtc
@@ -148,8 +151,12 @@ def validate_args(args: Args) -> Args:
     for field in ("warmup", "record", "rtc"):
         if type(getattr(args, field)) is not bool:
             raise ValueError(f"{field} must be boolean")
-    if type(args.rtc_soft_overlap_steps) is not int or args.rtc_soft_overlap_steps < 0:
-        raise ValueError("rtc_soft_overlap_steps must be a non-negative integer")
+    if args.rtc_soft_overlap_steps is not None and (
+        type(args.rtc_soft_overlap_steps) is not int or args.rtc_soft_overlap_steps < 0
+    ):
+        raise ValueError("rtc_soft_overlap_steps must be null or a non-negative integer")
+    if args.rtc_prefix_attention_schedule not in ("linear", "exp"):
+        raise ValueError("rtc_prefix_attention_schedule must be 'linear' or 'exp'")
     max_guidance = args.rtc_max_guidance_weight
     if (
         isinstance(max_guidance, bool)
@@ -174,7 +181,7 @@ def load_deploy_config(path: Path, *, apply_runtime: bool = False) -> Args:
     if not isinstance(server, dict) or set(server) != server_keys:
         raise ValueError(f"server config fields must be {sorted(server_keys)}")
     rtc = server["rtc"]
-    rtc_keys = {"enabled", "soft_overlap_steps", "max_guidance_weight"}
+    rtc_keys = {"enabled", "soft_overlap_steps", "prefix_attention_schedule", "max_guidance_weight"}
     if not isinstance(rtc, dict) or set(rtc) != rtc_keys:
         raise ValueError(f"server.rtc config fields must be {sorted(rtc_keys)}")
     gpus = runtime.get("gpus") if isinstance(runtime, dict) else None
@@ -197,6 +204,7 @@ def load_deploy_config(path: Path, *, apply_runtime: bool = False) -> Args:
             record=server["record"],
             rtc=rtc["enabled"],
             rtc_soft_overlap_steps=rtc["soft_overlap_steps"],
+            rtc_prefix_attention_schedule=rtc["prefix_attention_schedule"],
             rtc_max_guidance_weight=rtc["max_guidance_weight"],
         )
     )

@@ -158,9 +158,11 @@ def test_absolute_prefix_reanchors_normalizes_and_round_trips(quantiles):
     obs.update(rtc_enabled=True, prev_chunk_left_over=absolute, inference_delay=2)
     out = policy.infer(obs)
     assert policy.metadata["rtc_soft_overlap_steps"] == 5
+    assert policy.metadata["rtc_prefix_attention_schedule"] == "linear"
     assert policy.metadata["rtc_prefix_weighting"] == "delay_plus_soft_overlap"
     assert out["rtc_info"]["soft_overlap_applied"] == 4
     assert out["rtc_info"]["soft_overlap_requested"] == 5
+    assert out["rtc_info"]["prefix_attention_schedule"] == "linear"
     expected = np.array([1, 1, 5 / 6, 4 / 6, 3 / 6, 2 / 6, 0], dtype=np.float32)
     np.testing.assert_allclose(echo_model.kwargs["rtc_weights"].cpu().numpy()[0, :7, 0], expected, atol=1e-7)
     np.testing.assert_allclose(out["actions"][:6], absolute, atol=1e-6)
@@ -187,6 +189,39 @@ def test_server_rejects_rtc_when_disabled():
     policy = NativePolicy(EchoModel(), is_pytorch=True)
     with pytest.raises(ValueError, match="not started"):
         policy.infer({"rtc_enabled": True})
+
+
+def test_exp_schedule_and_full_remaining_overlap_through_policy_infer():
+    echo_model = EchoModel()
+    policy = NativePolicy(
+        echo_model,
+        is_pytorch=True,
+        rtc_config=RTCConfig(soft_overlap_steps=None, prefix_attention_schedule="exp"),
+        metadata={"action_dim": 20},
+        transforms=[transforms.PadStatesAndActions(32)],
+    )
+    assert policy.metadata["rtc_soft_overlap_steps"] is None
+    assert policy.metadata["rtc_prefix_attention_schedule"] == "exp"
+    obs = {
+        "observation/state": np.zeros(20, dtype=np.float32),
+        "rtc_enabled": True,
+        "prev_chunk_left_over": np.ones((10, 20), dtype=np.float32),
+        "inference_delay": 2,
+    }
+    out = policy.infer(obs)
+    assert out["rtc_info"] == {
+        "delay_steps": 2,
+        "prefix_steps": 10,
+        "soft_overlap_requested": None,
+        "soft_overlap_applied": 8,
+        "prefix_attention_schedule": "exp",
+    }
+    weights = echo_model.kwargs["rtc_weights"].cpu().numpy()[0, :, 0]
+    linear = 1.0 - np.arange(1, 9, dtype=np.float64) / 9.0
+    expected_exp = (linear * np.expm1(linear) / (np.e - 1.0)).astype(np.float32)
+    np.testing.assert_allclose(weights[:2], 1.0, atol=1e-7)
+    np.testing.assert_allclose(weights[2:10], expected_exp, atol=1e-6)
+    assert not weights[10:].any()
 
 
 @pytest.mark.parametrize("arm", ["both", "left", "right"])

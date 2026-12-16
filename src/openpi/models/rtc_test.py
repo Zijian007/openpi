@@ -72,6 +72,66 @@ def test_invalid_soft_overlap_is_rejected(steps):
         rtc.RTCConfig(soft_overlap_steps=steps)
 
 
+@pytest.mark.parametrize("schedule", ["", "cosine", "ones", None, 1])
+def test_invalid_prefix_attention_schedule_is_rejected(schedule):
+    with pytest.raises(ValueError, match="prefix_attention_schedule"):
+        rtc.RTCConfig(prefix_attention_schedule=schedule)
+
+
+def test_exp_schedule_matches_pi_kinetix_formula_with_fixed_overlap():
+    _, weights = rtc.prepare_prefix(
+        np.ones((30, 32)),
+        action_horizon=50,
+        action_dim=32,
+        wire_action_dim=20,
+        inference_delay=6,
+        config=rtc.RTCConfig(soft_overlap_steps=10, prefix_attention_schedule="exp"),
+    )
+    np.testing.assert_allclose(weights[:6, :20], 1.0, atol=1e-7)
+    linear = 1.0 - np.arange(1, 11, dtype=np.float64) / 11.0
+    expected_exp = (linear * np.expm1(linear) / (np.e - 1.0)).astype(np.float32)
+    np.testing.assert_allclose(weights[6:16, 0], expected_exp, atol=1e-6)
+    assert np.all(weights[6:16, 0] < linear.astype(np.float32))
+    assert not weights[16:].any()
+    assert not weights[:, 20:].any()
+
+
+@pytest.mark.parametrize("schedule", ["linear", "exp"])
+def test_null_soft_overlap_spans_all_remaining_prefix_steps(schedule):
+    valid = 26
+    delay = 6
+    _, weights = rtc.prepare_prefix(
+        np.ones((valid, 32)),
+        action_horizon=50,
+        action_dim=32,
+        wire_action_dim=20,
+        inference_delay=delay,
+        config=rtc.RTCConfig(soft_overlap_steps=None, prefix_attention_schedule=schedule),
+    )
+    np.testing.assert_allclose(weights[:delay, :20], 1.0, atol=1e-7)
+    span = valid - delay
+    linear = 1.0 - np.arange(1, span + 1, dtype=np.float64) / (span + 1)
+    expected = (
+        linear * np.expm1(linear) / (np.e - 1.0) if schedule == "exp" else linear
+    ).astype(np.float32)
+    np.testing.assert_allclose(weights[delay:valid, 0], expected, atol=1e-6)
+    assert not weights[valid:].any()
+    assert not weights[:, 20:].any()
+
+
+def test_null_soft_overlap_when_delay_equals_valid_leaves_no_overlap():
+    _, weights = rtc.prepare_prefix(
+        np.ones((8, 32)),
+        action_horizon=50,
+        action_dim=32,
+        wire_action_dim=20,
+        inference_delay=8,
+        config=rtc.RTCConfig(soft_overlap_steps=None, prefix_attention_schedule="exp"),
+    )
+    np.testing.assert_array_equal(weights[:8, :20], 1.0)
+    assert not weights[8:].any()
+
+
 def _guidance_example():
     # Coupled velocity makes a masked prefix influence another action via VJP.
     matrix = np.array([[0.2, 0.3], [0.1, -0.4]], dtype=np.float32)

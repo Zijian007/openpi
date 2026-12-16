@@ -13,14 +13,15 @@ Use the same config and step directory as ordinary inference:
 ```bash
 bash scripts/g2/deploy/serve_policy.sh \
   --policy.dir /path/to/existing/checkpoint/step \
-  --port 8001 --rtc --rtc-soft-overlap-steps 5 --rtc-max-guidance-weight 10
+  --port 8001 --rtc --rtc-prefix-attention-schedule exp --rtc-max-guidance-weight 10
 ```
 
-Checkpoint semantics come from `assets/g2_train_config.yaml`. `configs/deploy/g2_pi05.yaml` already sets port 8001 and `server.rtc`; the flags above only override that file. Deployment requires the training snapshot in `assets/g2_train_config.yaml`; checkpoints without it are rejected.
+Checkpoint semantics come from `assets/g2_train_config.yaml`. `configs/deploy/g2_pi05.yaml` already sets port 8001 and `server.rtc` (`prefix_attention_schedule: exp`, `soft_overlap_steps: null` to span the full remaining prefix); the flags above only override that file. Pass `--rtc-prefix-attention-schedule linear --rtc-soft-overlap-steps 5` to reproduce the legacy short-window linear baseline for A/B comparison. Deployment requires the training snapshot in `assets/g2_train_config.yaml`; checkpoints without it are rejected.
 
 Warmup runs both ordinary and guided inference before opening the port. Metadata
 advertises `rtc_supported`, `rtc_protocol`, `rtc_soft_overlap_steps`,
-`rtc_prefix_weighting=delay_plus_soft_overlap`, and `rtc_max_guidance_weight`.
+`rtc_prefix_attention_schedule`, `rtc_prefix_weighting=delay_plus_soft_overlap`,
+and `rtc_max_guidance_weight`.
 Starting with `--no-rtc` disables RTC and keeps ordinary inference;
 clients that request RTC will fail explicitly rather than silently ignoring it.
 
@@ -54,12 +55,15 @@ guidance weight. Nothing is subtracted or normalized on the domain controller.
 Inside each flow step the endpoint estimate is `x_t - t * velocity(x_t)`. RTC
 uses its full vector-Jacobian product to guide that endpoint toward the prefix;
 it does not detach the velocity Jacobian. Estimated committed steps use weight
-one, followed by `--rtc-soft-overlap-steps` linearly decaying weights. For delay
-13 and soft overlap 5, weights are 1 for steps 0–12, then 5/6, 4/6, 3/6, 2/6,
-1/6 for steps 13–17, then zero. The overlap width remains 5 when delay changes.
-If the prefix ends early, unavailable weights are masked without changing the
-decay slope. The response's `rtc_info` reports requested/applied overlap length.
-Guidance is capped by `--rtc-max-guidance-weight`; weight one is not a hard action clamp.
+one, followed by a soft overlap controlled by `--rtc-soft-overlap-steps` (`null`
+uses all remaining prefix steps `[delay, valid)`) and `--rtc-prefix-attention-schedule`
+(`exp` or `linear`). The `exp` schedule applies Physical Intelligence's concave
+exponential decay `w_exp = w * expm1(w) / (e - 1)` over the linear ramp `w`,
+keeping guidance strong right after `delay` while releasing later steps quickly.
+If a fixed integer overlap exceeds the available prefix, unavailable weights are
+masked without changing the decay slope. The response's `rtc_info` reports
+requested/applied overlap length and schedule. Guidance is capped by
+`--rtc-max-guidance-weight`; weight one is not a hard action clamp.
 
 The old absolute `--rtc-horizon` has been removed. Migrate to an explicit soft
 width, e.g. 5; copying an old horizon of 18 into the new parameter would change
@@ -85,10 +89,10 @@ the next chunk immediately after arrival; there is only one request in flight.
 The scheduler validates the interval against the resolved `max_chunk_steps`.
 Setting `replan_interval_steps: null` explicitly refills at half of `max_chunk_steps` (omitting the key in a preset inherits `base.yaml`'s 20). Neither setting changes model horizon.
 
-The wholebody OpenPI preset uses `schedule.handover_blend_s: 0.0` and
-`rtc.min_delay_steps: 0` (dynamic delay estimation), while the server defaults
-to `server.rtc.soft_overlap_steps: 5` and `max_guidance_weight: 10.0`. These
-are separate controls, not a single execution horizon. Do not change `policy_hz`
+The wholebody OpenPI preset uses `rtc.min_delay_steps: 0` (dynamic delay estimation)
+with client-side second-order `kinematic_guard`, while the server defaults to
+`server.rtc.soft_overlap_steps: null`, `prefix_attention_schedule: exp`, and
+`max_guidance_weight: 10.0`. These are separate controls, not a single execution horizon. Do not change `policy_hz`
 independently of the checkpoint's action sampling frequency (sample_hz / stride_steps).
 Per-chunk timings, RTC decisions, and handover jumps are written to `chunks.jsonl`.
 
