@@ -198,16 +198,18 @@ def test_exp_schedule_and_full_remaining_overlap_through_policy_infer():
         is_pytorch=True,
         rtc_config=RTCConfig(soft_overlap_steps=None, prefix_attention_schedule="exp"),
         metadata={"action_dim": 20},
-        transforms=[transforms.PadStatesAndActions(32)],
+        transforms=[g2_transforms.G2Inputs(), transforms.PadStatesAndActions(32)],
     )
     assert policy.metadata["rtc_soft_overlap_steps"] is None
     assert policy.metadata["rtc_prefix_attention_schedule"] == "exp"
-    obs = {
-        "observation/state": np.zeros(20, dtype=np.float32),
-        "rtc_enabled": True,
-        "prev_chunk_left_over": np.ones((10, 20), dtype=np.float32),
-        "inference_delay": 2,
-    }
+    obs = g2_transforms.make_g2_example()
+    obs.pop("prompt")
+    obs["observation/state"] = np.zeros(20, dtype=np.float32)
+    obs.update(
+        rtc_enabled=True,
+        prev_chunk_left_over=np.ones((10, 20), dtype=np.float32),
+        inference_delay=2,
+    )
     out = policy.infer(obs)
     assert out["rtc_info"] == {
         "delay_steps": 2,
