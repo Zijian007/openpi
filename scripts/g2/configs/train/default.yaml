@@ -1,7 +1,7 @@
 # OpenPI G2 默认训练基座兼完整字段速查参考。
 # 新建实验时请新建 <exp>.yaml 并只写差异字段，勿直接修改本文件。
 # 合并优先级：train/default.yaml < local.yaml < 实验 YAML < CLI。
-# 本机路径与 GPU 请放在 scripts/g2/configs/local.yaml；短跑/续训推荐走 CLI --smoke / --run。
+# 本机路径与 GPU 请放在 scripts/g2/configs/local.yaml；短跑/续训推荐走 CLI --smoke / --resume-from。
 # 预览生效配置：.venv/bin/python scripts/g2/train/train_pipeline.py --config <实验YAML> --dry-run
 
 # === 核心 5 段（日常实验通常只覆盖以下差异项）===
@@ -62,7 +62,7 @@ runtime:
 checkpoints:
   base_dir: ./runs               # 实验输出与 checkpoint 根目录（runs/<experiment.name>）
   assets_dir: ./.cache/g2/norm   # 归一化统计量共享缓存目录
-  resume: false                  # 是否从同名实验最新完整 checkpoint 续训（日常推荐 CLI --resume / --run）
+  resume: false                  # 是否从同名实验最新完整 checkpoint 续训（日常推荐 CLI --resume-from <run_dir>）
   overwrite: false               # true 会删除同名实验的全部已有权重（resume: true 时自动置 false）
 
 logging:

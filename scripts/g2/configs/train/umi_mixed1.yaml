@@ -46,7 +46,7 @@ runtime:
 checkpoints:
   base_dir: /mnt/sda/zijianwang/openpi_runs/          # 实验输出与 checkpoint 根目录（runs/<experiment.name>）
   assets_dir: ./.cache/g2/norm   # 归一化统计量共享缓存目录
-  resume: false                  # 是否从同名实验最新完整 checkpoint 续训（日常推荐 CLI --resume / --run）
+  resume: false                  # 是否从同名实验最新完整 checkpoint 续训（日常推荐 CLI --resume-from <run_dir>）
   overwrite: false               # true 会删除同名实验的全部已有权重（resume: true 时自动置 false）
 
 logging:

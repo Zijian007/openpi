@@ -392,7 +392,7 @@ def _train(config: _config.TrainConfig, stop: _StopRequest) -> None:
                 logging.info("Interrupted before a new checkpoint was written.")
             else:
                 logging.info(
-                    "Interrupt checkpoint is complete at step %d. Resume with RESUME=true to continue.",
+                    "Interrupt checkpoint is complete at step %d.",
                     saved_step,
                 )
             raise SystemExit(128 + int(stop.signum if stop.signum is not None else signal.SIGINT))

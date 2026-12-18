@@ -82,15 +82,17 @@ scripts/g2/
 | 配置推理延迟补偿和轨迹衔接 | [RTC](docs/rtc.md) |
 | 找实现位置、理解 G2 与原生代码的依赖 | [适配架构](docs/architecture.md) |
 
-训练和部署 Shell 入口均支持 `--config PATH`。不传时分别使用 `configs/train/default.yaml`、`configs/deploy/g2_pi05.yaml`。
-也可直接修改 `train/train_pipeline.sh` 顶部的 `G2_TRAIN_CONFIG="..."`，保存后运行脚本。
-`train_pipeline.sh` 也接受第一个参数直接指定训练 YAML；相对路径以仓库根目录为准。
+训练和部署 Shell 入口均支持 `--config PATH`。不传时分别使用脚本内 `G2_TRAIN_CONFIG`（默认 `configs/train/default.yaml`）、`configs/deploy/g2_pi05.yaml`。
+也可直接修改训练脚本中的 `G2_TRAIN_CONFIG="..."`，保存后直接运行。
+三个训练 Shell 入口（`train_pipeline.sh` / `train_smoke.sh` / `compute_norm_stats.sh`）均支持第一个位置参数直接指定训练 YAML；相对路径以仓库根目录为准。
+续训使用 `--resume-from <run_dir>`，基于旧权重换数据微调使用 `<新YAML> --init-from <旧run或ckpt路径>`。
 可将不同实验的 YAML 放在 `configs/train/` 下，部署配置放在 `configs/deploy/` 下，通过启动参数选择：
 
 ```bash
-bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml --dry-run
-bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml
-bash scripts/g2/train/compute_norm_stats.sh --config scripts/g2/configs/train/mixed2.yaml
+bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/mixed2.yaml --dry-run
+bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/mixed2.yaml
+bash scripts/g2/train/train_pipeline.sh --resume-from runs/<实验名> --steps 60000
+bash scripts/g2/train/compute_norm_stats.sh scripts/g2/configs/train/mixed2.yaml
 
 bash scripts/g2/deploy/serve_policy.sh --config scripts/g2/configs/deploy/g2_pi05.yaml
 bash scripts/g2/deploy/smoke_infer_client.sh --config scripts/g2/configs/deploy/g2_pi05.yaml

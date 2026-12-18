@@ -194,10 +194,10 @@ mkdir -p /content/openpi/runs
   --repo-type model --local-dir /content
 tar -xf "/content/<归档文件名>.tar" -C /content/openpi/runs
 CUDA_VISIBLE_DEVICES=0 bash scripts/g2/train/train_pipeline.sh \
-  --run "/content/openpi/runs/$EXP_NAME" --steps 2000 --no-wandb
+  --resume-from "/content/openpi/runs/$EXP_NAME" --steps 2000 --no-wandb
 ```
 
-- `--run` 会自动恢复原配置和归一化统计量；`--steps 2000` 是**目标总步数**。跑完本段后记得再执行 **5.2** 备份。详见 [G2 续训说明](docs/training.md#按实验目录续训)。
+- `--resume-from` 会自动恢复原配置和归一化统计量；`--steps 2000` 是**目标总步数**。跑完本段后记得再执行 **5.2** 备份。详见 [G2 续训说明](docs/training.md#断点续训--增加总步数--resume-from)。
 
 ---
 
@@ -214,7 +214,7 @@ tar -xf ~/openpi/runs/<归档文件名>.tar -C ~/openpi/runs
 ```
 
 - **检查点**：确认 `~/openpi/runs/<EXP_NAME>/checkpoints/<步数>/` 下包含 `params/`、`train_state/` 与 `assets/g2_train_config.yaml`。
-- **下一步**：目录结构与本地直接训练完全一致，可直接按 [部署说明](docs/deployment.md) 启动推理，或按 [训练配置与续训](docs/training.md#按实验目录续训) 继续本地训练。
+- **下一步**：目录结构与本地直接训练完全一致，可直接按 [部署说明](docs/deployment.md) 启动推理，或按 [训练配置与续训](docs/training.md#续训与基于旧权重继续微调) 继续本地训练。
 
 ---
 
@@ -231,7 +231,7 @@ tar -xf ~/openpi/runs/<归档文件名>.tar -C ~/openpi/runs
 | `nvidia-smi` 或 JAX 找不到 CUDA | 确认 Notebook 连接 NVIDIA GPU，再用 `.venv/bin/python` 重跑第 3 节 GPU 检查。 |
 | `RESOURCE_EXHAUSTED` / OOM | 检查实际显存与 `global batch: 1`，确认三模块都是 LoRA，仍报错需换更大显存 GPU。 |
 | 保存时提示磁盘满 | `df -h /content` 检查 Colab 本地盘，可先删除旧的 `/content/*.tar` 再打包备份。 |
-| 续训提示缺少完整 checkpoint | 确认 `runs/<EXP_NAME>/checkpoints/<步数>/` 下的 `params/`、`train_state/` 和 `assets/` 完整，并用 `--run ... --dry-run` 预览。 |
+| 续训提示缺少完整 checkpoint | 确认 `runs/<EXP_NAME>/checkpoints/<步数>/` 下的 `params/`、`train_state/` 和 `assets/` 完整，并用 `--resume-from ... --dry-run` 预览。 |
 
 ---
 
@@ -320,7 +320,7 @@ XLA_PYTHON_CLIENT_PREALLOCATE=false JAX_PLATFORMS=cuda .venv/bin/python -c "impo
   tar -xf "$DRIVE_DIR/runs/<归档文件名>.tar" -C /content/openpi/runs
   cd /content/openpi
   CUDA_VISIBLE_DEVICES=0 bash scripts/g2/train/train_pipeline.sh \
-    --run "/content/openpi/runs/$EXP_NAME" --steps 2000 --no-wandb
+    --resume-from "/content/openpi/runs/$EXP_NAME" --steps 2000 --no-wandb
   ```
 - **Linux 服务器拉回**：
   ```bash

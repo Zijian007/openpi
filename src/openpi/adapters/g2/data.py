@@ -55,6 +55,8 @@ class RepackG2(native_transforms.DataTransformFn):
         result.update(references_from_sample(data))
         if data.get("g2.normalization", False):
             result["g2.normalization"] = True
+        if "sample_weight" in data:
+            result["sample_weight"] = data["sample_weight"]
         for camera in self.cameras:
             result[CAMERA_OBSERVATION_KEYS[camera]] = data[f"observation.images.{camera}"]
         if "prompt" in data:
@@ -77,9 +79,7 @@ class DatasetFactory:
 
     @staticmethod
     def normalization_statistics():
-        from g2_policy_protocol.processing.statistics import RunningStatistics
-
-        return RunningStatistics()
+        return WeightedRunningStatistics()
 
     def __call__(self, data_config, horizon, model_config):
         from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
@@ -151,17 +151,156 @@ class G2Dataset:
         return G2NormalizationDataset(self)
 
 
+class WeightedRunningStatistics:
+    """Running statistics supporting per-sample multiplicity weights without virtual copies."""
+
+    def __init__(self):
+        from g2_policy_protocol.processing.statistics import RunningStatistics
+
+        self._stats = RunningStatistics()
+
+    def update(self, batch: np.ndarray, weights: np.ndarray | None = None) -> None:
+        batch = np.asarray(batch)
+        if weights is None:
+            self._stats.update(batch)
+            return
+        sample_weights = np.asarray(weights, dtype=np.float64).reshape(-1)
+        if batch.ndim < 2 or batch.shape[0] != sample_weights.shape[0]:
+            raise ValueError(
+                f"Sample weights shape {sample_weights.shape} does not match batch leading dimension {batch.shape}."
+            )
+        if np.any(sample_weights < 0) or not np.all(np.isfinite(sample_weights)):
+            raise ValueError("Sample weights must be finite and non-negative.")
+        flat_batch = batch.reshape(-1, batch.shape[-1])
+        repeat_factor = flat_batch.shape[0] // sample_weights.shape[0]
+        flat_weights = np.repeat(sample_weights, repeat_factor)
+        mask = flat_weights > 0
+        if not np.any(mask):
+            return
+        values = flat_batch[mask].astype(np.float64, copy=False)
+        flat_weights = flat_weights[mask]
+        batch_weight = float(np.sum(flat_weights))
+        vector_length = values.shape[-1]
+        weight_col = flat_weights[:, None]
+        batch_mean = np.sum(values * weight_col, axis=0) / batch_weight
+        batch_mean_of_squares = np.sum((values**2) * weight_col, axis=0) / batch_weight
+        stats = self._stats
+        if stats._count == 0:  # noqa: SLF001
+            stats._mean = batch_mean  # noqa: SLF001
+            stats._mean_of_squares = batch_mean_of_squares  # noqa: SLF001
+            stats._min = np.min(values, axis=0)  # noqa: SLF001
+            stats._max = np.max(values, axis=0)  # noqa: SLF001
+            stats._histograms = [np.zeros(stats._num_quantile_bins, dtype=np.float64) for _ in range(vector_length)]  # noqa: SLF001
+            stats._bin_edges = [  # noqa: SLF001
+                np.linspace(stats._min[i] - 1e-10, stats._max[i] + 1e-10, stats._num_quantile_bins + 1)  # noqa: SLF001
+                for i in range(vector_length)
+            ]
+            stats._count = batch_weight  # noqa: SLF001
+        else:
+            if vector_length != stats._mean.size:  # noqa: SLF001
+                raise ValueError("The length of new vectors does not match the initialized vector length.")
+            new_max = np.max(values, axis=0)
+            new_min = np.min(values, axis=0)
+            max_changed = np.any(new_max > stats._max)  # noqa: SLF001
+            min_changed = np.any(new_min < stats._min)  # noqa: SLF001
+            stats._max = np.maximum(stats._max, new_max)  # noqa: SLF001
+            stats._min = np.minimum(stats._min, new_min)  # noqa: SLF001
+            if max_changed or min_changed:
+                stats._adjust_histograms()  # noqa: SLF001
+            stats._count += batch_weight  # noqa: SLF001
+            stats._mean = stats._mean + (batch_mean - stats._mean) * (batch_weight / stats._count)  # noqa: SLF001
+            stats._mean_of_squares = stats._mean_of_squares + (batch_mean_of_squares - stats._mean_of_squares) * (  # noqa: SLF001
+                batch_weight / stats._count
+            )
+        for i in range(vector_length):
+            hist, _ = np.histogram(values[:, i], bins=stats._bin_edges[i], weights=flat_weights)  # noqa: SLF001
+            stats._histograms[i] += hist  # noqa: SLF001
+
+    def get_statistics(self) -> dict[str, np.ndarray]:
+        return self._stats.get_statistics()
+
+
+class _DeduplicatedMixtureIndex:
+    """Collapse repeated episode rows in a MixtureIndex into unique rows with multiplicity weights."""
+
+    def __init__(self, index: MixtureIndex):
+        rows = []
+        ends = []
+        cursor = 0
+        for row in index.rows:
+            if rows and rows[-1]["source"] == row["source"] and rows[-1]["episode"] == row["episode"]:
+                rows[-1]["weight"] += 1
+            else:
+                length = int(row["stop"]) - int(row["start"])
+                rows.append(
+                    {
+                        "source": int(row["source"]),
+                        "episode": int(row["episode"]),
+                        "start": int(row["start"]),
+                        "from": cursor,
+                        "to": cursor + length,
+                        "weight": 1,
+                    }
+                )
+                cursor += length
+                ends.append(cursor)
+        self.rows = rows
+        self.ends = np.asarray(ends, dtype=np.int64)
+
+    def __len__(self) -> int:
+        return int(self.ends[-1]) if len(self.ends) else 0
+
+    def locate(self, index: int) -> tuple[int, int, int]:
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        episode = int(np.searchsorted(self.ends, index, side="right"))
+        row = self.rows[episode]
+        return row["source"], row["start"] + index - row["from"], row["weight"]
+
+
+class _SubsampledNormalizationDataset:
+    """Weighted-proportional subsample of a virtual mixture for capped normalization stats."""
+
+    def __init__(self, dataset: G2Dataset, virtual_indices: np.ndarray):
+        self.dataset = dataset
+        self.virtual_indices = virtual_indices
+
+    def __len__(self) -> int:
+        return len(self.virtual_indices)
+
+    def __getitem__(self, index: int):
+        sample = self.dataset.sample(int(self.virtual_indices[index]), images=False)
+        sample["g2.normalization"] = True
+        for camera in self.dataset.cameras:
+            sample[f"observation.images.{camera}"] = np.zeros((3, 1, 1), np.uint8)
+        return sample
+
+
 class G2NormalizationDataset:
     def __init__(self, dataset):
         self.dataset = G2Dataset(
             [part.normalization_dataset() for part in dataset.parts], dataset.cameras, dataset.index
         )
+        self._dedup_index = None if dataset.index is None else _DeduplicatedMixtureIndex(dataset.index)
 
     def __len__(self):
-        return len(self.dataset)
+        return len(self.dataset) if self._dedup_index is None else len(self._dedup_index)
+
+    def subsample_for_normalization(self, max_frames: int, seed: int = 0):
+        """Draw max_frames proportionally to mixture weights when capping below unique length."""
+        if max_frames >= len(self):
+            return self
+        selected = np.random.default_rng(seed).choice(len(self.dataset), size=max_frames, replace=False)
+        selected.sort()
+        return _SubsampledNormalizationDataset(self.dataset, selected)
 
     def __getitem__(self, index):
-        sample = self.dataset.sample(index, images=False)
+        if self._dedup_index is None:
+            sample = self.dataset.sample(index, images=False)
+        else:
+            source, local, weight = self._dedup_index.locate(index)
+            sample = self.dataset.parts[source].sample(local, images=False)
+            sample["sample_weight"] = np.float64(weight)
         sample["g2.normalization"] = True
         # G2Inputs expects camera keys. Tiny placeholders are discarded before collate.
         for camera in self.dataset.cameras:

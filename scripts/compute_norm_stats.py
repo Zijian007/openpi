@@ -24,7 +24,7 @@ class RemoveStrings(transforms.DataTransformFn):
     """Keep only numerical state/action vectors, excluding images before collate."""
 
     def __call__(self, x: dict) -> dict:
-        return {k: v for k, v in x.items() if k in ("state", "actions")}
+        return {k: v for k, v in x.items() if k in ("state", "actions", "sample_weight")}
 
 
 def create_torch_dataloader(
@@ -38,8 +38,12 @@ def create_torch_dataloader(
     if data_config.repo_id is None:
         raise ValueError("Data config must have a repo_id")
     dataset = _data_loader.create_torch_dataset(data_config, action_horizon, model_config)
+    subsampled = False
     if hasattr(dataset, "normalization_dataset"):
         dataset = dataset.normalization_dataset()
+    if max_frames is not None and max_frames < len(dataset) and hasattr(dataset, "subsample_for_normalization"):
+        dataset = dataset.subsample_for_normalization(max_frames)
+        subsampled = True
     dataset = _data_loader.TransformedDataset(
         dataset,
         [
@@ -49,7 +53,7 @@ def create_torch_dataloader(
             RemoveStrings(),
         ],
     )
-    if max_frames is not None and max_frames < len(dataset):
+    if not subsampled and max_frames is not None and max_frames < len(dataset):
         selected = np.random.default_rng(0).choice(len(dataset), size=max_frames, replace=False)
         dataset = torch.utils.data.Subset(dataset, selected.tolist())
     num_batches = math.ceil(len(dataset) / batch_size)
@@ -119,8 +123,12 @@ def compute_norm_stats(config: _config.TrainConfig, max_frames: int | None = Non
     stats = {key: factory() for key in keys}
 
     for batch in tqdm.tqdm(data_loader, total=num_batches, desc="Computing stats"):
+        weights = np.asarray(batch["sample_weight"]) if "sample_weight" in batch else None
         for key in keys:
-            stats[key].update(np.asarray(batch[key]))
+            if weights is not None:
+                stats[key].update(np.asarray(batch[key]), weights=weights)
+            else:
+                stats[key].update(np.asarray(batch[key]))
 
     norm_stats = {key: stats.get_statistics() for key, stats in stats.items()}
     norm_stats = {key: normalize.NormStats(**value) if isinstance(value, dict) else value

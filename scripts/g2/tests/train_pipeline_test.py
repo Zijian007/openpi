@@ -36,7 +36,7 @@ def wandb_check():
 
 
 def resolve(argv):
-    args, _ = _parse_argv(["--no-resume", *argv])
+    args, _ = _parse_argv(list(argv))
     with patch.dict(os.environ, {}, clear=True):
         return _resolve(args)
 
@@ -58,7 +58,7 @@ def write_resume_checkpoint(root, settings, step=1400, extra_args=()):
     return checkpoint
 
 def test_yaml_defaults_and_cli_override():
-    settings = resolve(["--batch-size", "3", "--num-train-steps", "40000"])
+    settings = resolve(["--batch-size", "3", "--steps", "40000"])
     assert settings["experiment"]["name"] == "g2_experiment"
     assert settings["training"]["batch_size"] == 3
     assert settings["training"]["num_train_steps"] == 40000
@@ -76,7 +76,7 @@ def test_wandb_is_checked_before_norm_or_training(tmp_path, wandb_check, fails):
             raise RuntimeError("W&B preflight failed")
 
     wandb_check.side_effect = check
-    args = ["--no-resume", "--wandb", "on", "--checkpoint-base-dir", str(tmp_path / "checkpoints"),
+    args = ["--wandb", "on", "--checkpoint-base-dir", str(tmp_path / "checkpoints"),
             "--assets-base-dir", str(tmp_path / "assets")]
     with patch("train_pipeline._check_dataset"), patch(
         "train_pipeline._run_command", side_effect=lambda command, **kwargs: events.append(command[-1])
@@ -99,14 +99,14 @@ def test_wandb_is_checked_before_norm_or_training(tmp_path, wandb_check, fails):
 @pytest.mark.parametrize("flags", [["--dry-run"], ["--norm-only"]])
 def test_preview_and_norm_only_skip_wandb_check(tmp_path, wandb_check, flags):
     with patch("train_pipeline._check_dataset"), patch("train_pipeline._run_command"):
-        main(["--no-resume", "--checkpoint-base-dir", str(tmp_path / "checkpoints"),
+        main(["--checkpoint-base-dir", str(tmp_path / "checkpoints"),
               "--assets-base-dir", str(tmp_path / "assets"), *flags])
     wandb_check.assert_not_called()
 
 
 def test_common_cli_and_single_entry_validation():
     with patch.object(g2_config, "validate_settings", wraps=g2_config.validate_settings) as validate:
-        settings = resolve(["--steps", "40000", "--learning-rate", "1e-5"])
+        settings = resolve(["--steps", "40000", "--peak-lr", "1e-5"])
     validate.assert_called_once()
     assert settings["training"]["num_train_steps"] == 40000
     assert settings["training"]["peak_lr"] == 1e-5
@@ -117,7 +117,7 @@ def test_smoke_overrides_yaml_but_explicit_cli_wins():
     assert settings["training"]["batch_size"] == 1
     assert settings["training"]["num_train_steps"] == 20
     assert settings["experiment"]["name"].startswith("g2_vr_smoke_")
-    settings = resolve(["--smoke", "--batch-size", "2", "--num-train-steps", "5", "--exp-name", "my_smoke"])
+    settings = resolve(["--smoke", "--batch-size", "2", "--steps", "5", "--exp-name", "my_smoke"])
     assert settings["training"]["batch_size"] == 2
     assert settings["training"]["num_train_steps"] == 5
     assert settings["experiment"]["name"] == "my_smoke"
@@ -136,7 +136,7 @@ def test_preview_reports_environment_gpu_selection_and_fsdp_grouping(tmp_path, c
     path = tmp_path / "devices.yaml"
     path.write_text("runtime:\n  gpus: [3]\n  fsdp_devices: 2\n")
     with patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "1,2"}, clear=True):
-        main(["--config", str(path), "--dry-run", "--no-resume"])
+        main(["--config", str(path), "--dry-run"])
     output = capsys.readouterr().out
     assert "GPU selection: 1,2 | FSDP devices/group: 2 | data-parallel groups: 1" in output
     assert "global batch: 8 | batch/GPU: 4" in output
@@ -173,7 +173,7 @@ def test_dry_run_does_not_check_data_or_launch_children():
         patch("train_pipeline._run_command") as run,
         redirect_stdout(out),
     ):
-        main(["--no-resume", "--dry-run", "--data-path", "does/not/exist"])
+        main(["--dry-run", "--data-path", "does/not/exist"])
     check.assert_not_called()
     run.assert_not_called()
     assert "does/not/exist" in out.getvalue()
@@ -188,9 +188,9 @@ def test_dry_run_does_not_check_data_or_launch_children():
         ("compute_norm_stats.sh", ["--norm-only"], None),
     ],
 )
-@pytest.mark.parametrize("custom_config", [False, True])
+@pytest.mark.parametrize("cli_mode", ["default", "flag_config", "positional_config", "resume_from"])
 def test_shell_training_entries_forward_selected_yaml_and_overrides(
-    tmp_path, launcher, mode_args, script_config, custom_config
+    tmp_path, launcher, mode_args, script_config, cli_mode
 ):
     # Capture the launcher command without starting training or relying on missing data.
     root = tmp_path / "project"
@@ -207,11 +207,19 @@ def test_shell_training_entries_forward_selected_yaml_and_overrides(
     interpreter.parent.mkdir(parents=True)
     interpreter.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
     interpreter.chmod(0o755)
-    cli_args = (
-        ["--config", str(tmp_path / "custom experiment.yaml"), "--batch-size", "3", "--dry-run"]
-        if custom_config
-        else []
-    )
+    custom_yaml = str(tmp_path / "custom experiment.yaml")
+    if cli_mode == "default":
+        cli_args = []
+        expected = ["scripts/g2/train/train_pipeline.py", "--config", script_config or default_config, *mode_args]
+    elif cli_mode == "flag_config":
+        cli_args = ["--config", custom_yaml, "--batch-size", "3", "--dry-run"]
+        expected = ["scripts/g2/train/train_pipeline.py", *mode_args, *cli_args]
+    elif cli_mode == "positional_config":
+        cli_args = [custom_yaml, "--batch-size", "3", "--dry-run"]
+        expected = ["scripts/g2/train/train_pipeline.py", *mode_args, "--config", custom_yaml, "--batch-size", "3", "--dry-run"]
+    else:
+        cli_args = ["--resume-from", str(tmp_path / "runs/demo"), "--steps", "60000"]
+        expected = ["scripts/g2/train/train_pipeline.py", *mode_args, *cli_args]
     result = subprocess.run(
         ["bash", str(entry), *cli_args],
         cwd=tmp_path,
@@ -226,13 +234,7 @@ def test_shell_training_entries_forward_selected_yaml_and_overrides(
         capture_output=True,
         check=True,
     )
-    assert json.loads(result.stdout) == [
-        "scripts/g2/train/train_pipeline.py",
-        "--config",
-        script_config or default_config,
-        *mode_args,
-        *cli_args,
-    ]
+    assert json.loads(result.stdout) == expected
 
 
 @pytest.mark.parametrize("config_style", ["flag", "positional", "relative_positional"])
@@ -250,7 +252,6 @@ def test_shell_custom_yaml_preview_from_outside_repo(tmp_path, config_style):
             "bash",
             str(g2_config.PROJECT_ROOT / "scripts/g2/train/train_pipeline.sh"),
             *config_args,
-            "--no-resume",
             "--dry-run",
         ],
         cwd=tmp_path,
@@ -363,7 +364,7 @@ def test_resume_checks_freezing_and_only_active_lora_settings(
     tmp_path, current_mode, previous_mode, previous_rank, error
 ):
     config = tmp_path / "experiment.yaml"
-    config.write_text(f"finetuning:\n  vision:\n    mode: {current_mode}\n")
+    config.write_text(f"finetuning:\n  vision:\n    mode: {current_mode}\ncheckpoints:\n  resume: true\n")
     args = [
         "--config",
         str(config),
@@ -371,7 +372,6 @@ def test_resume_checks_freezing_and_only_active_lora_settings(
         str(tmp_path / "checkpoints"),
         "--assets-base-dir",
         str(tmp_path / "assets"),
-        "--resume",
         "--skip-norm",
     ]
     settings = resolve(args)
@@ -412,7 +412,7 @@ def test_worker_snapshot_uses_public_tree_for_both_stages(tmp_path):
         captured.append(g2_config.normalize_settings(payload["settings"]))
 
     with patch("train_pipeline._check_dataset"), patch("train_pipeline._run_command", side_effect=run):
-        main(["--no-resume", "--checkpoint-base-dir", str(tmp_path / "checkpoints"), "--assets-base-dir", str(tmp_path / "assets")])
+        main(["--checkpoint-base-dir", str(tmp_path / "checkpoints"), "--assets-base-dir", str(tmp_path / "assets")])
     assert len(captured) == 2
     assert captured[0] == captured[1]
 
@@ -422,12 +422,15 @@ def test_worker_snapshot_uses_public_tree_for_both_stages(tmp_path):
     {"action": {"pose": {"coordinates": {"parent_frame": "arm_base_link"}}}},
 ])
 def test_resume_rejects_changed_branch_semantics_before_launching_worker(tmp_path, override):
+    base_cfg = tmp_path / "resume_base.yaml"
+    base_cfg.write_text("checkpoints:\n  resume: true\n")
     args = [
+        "--config",
+        str(base_cfg),
         "--checkpoint-base-dir",
         str(tmp_path / "checkpoints"),
         "--assets-base-dir",
         str(tmp_path / "assets"),
-        "--resume",
         "--skip-norm",
     ]
     settings = resolve(args)
@@ -443,10 +446,18 @@ def test_resume_rejects_changed_branch_semantics_before_launching_worker(tmp_pat
         main(args)
         assert run.call_count == 1
     selected = tmp_path / "step.yaml"
-    selected.write_text(yaml.safe_dump({"policy": override}))
+    selected.write_text(yaml.safe_dump({"checkpoints": {"resume": True}, "policy": override}))
     with patch("train_pipeline._check_dataset"), patch("train_pipeline._run_command") as run:
         with pytest.raises(ValueError, match="policy semantics"):
-            main([*args, "--config", str(selected)])
+            main([
+                "--config",
+                str(selected),
+                "--checkpoint-base-dir",
+                str(tmp_path / "checkpoints"),
+                "--assets-base-dir",
+                str(tmp_path / "assets"),
+                "--skip-norm",
+            ])
         run.assert_not_called()
 
 
@@ -455,7 +466,7 @@ def test_resume_rejects_changed_branch_semantics_before_launching_worker(tmp_pat
     {"state": {"pose": {"coordinates": {"parent_frame": "arm_base_link"}}}},
 ])
 def test_branch_changes_invalidate_normalization_cache(tmp_path, override):
-    args = ["--no-resume", "--assets-base-dir", str(tmp_path), "--norm", "auto"]
+    args = ["--assets-base-dir", str(tmp_path), "--norm", "auto"]
     settings = resolve(args)
     norm = g2_config.normalization_cache_dir(settings) / g2_config.asset_id(settings) / "norm_stats.json"
     norm.parent.mkdir(parents=True)
@@ -472,11 +483,11 @@ def test_branch_changes_invalidate_normalization_cache(tmp_path, override):
 
 @pytest.fixture
 def resume_experiment(tmp_path):
-    args = ["--resume", "--checkpoint-base-dir", str(tmp_path / "checkpoints"),
-            "--assets-base-dir", str(tmp_path / "assets")]
-    settings = resolve(args)
+    settings = resolve(["--checkpoint-base-dir", str(tmp_path / "checkpoints"),
+                        "--assets-base-dir", str(tmp_path / "assets")])
     root = g2_config.checkpoint_dir(settings)
     checkpoint = write_resume_checkpoint(root, settings)
+    args = ["--resume-from", str(checkpoint.parent.parent)]
     return args, settings, checkpoint
 
 
@@ -490,7 +501,7 @@ def test_resume_force_uses_checkpoint_without_shared_stats(resume_experiment):
         assert payload["settings"]["training"]["lr_schedule"]["decay_steps"] == settings["training"]["num_train_steps"]
         captured.append(payload)
     with patch("train_pipeline._check_dataset"), patch("train_pipeline._run_command", side_effect=run):
-        main([*args, "--num-train-steps", "60000"])
+        main([*args, "--steps", "60000"])
     assert len(captured) == 1
     assert captured[0]["settings"]["training"]["steps"] == 60000
 
@@ -570,7 +581,7 @@ def test_run_resume_uses_saved_config_after_experiment_is_moved(resume_experimen
     moved = run.with_name("renamed_experiment")
     run.rename(moved)
     with patch.object(g2_config, "load_settings", side_effect=AssertionError("must use saved config")):
-        parsed, _ = _parse_argv(["--run", str(moved), "--steps", "60000"])
+        parsed, _ = _parse_argv(["--resume-from", str(moved), "--steps", "60000"])
         resolved = _resolve(parsed)
     from openpi.adapters.g2.resume import resolve_resume
     restored, _, selected, _ = resolve_resume(resolved, (), g2_config.checkpoint_dir(resolved))
@@ -590,7 +601,7 @@ def test_run_resume_ignores_newer_unsaved_configuration(resume_experiment):
             "settings": g2_config.public_settings(attempt), "extra_args": [],
         }))
     with patch.dict(os.environ, {}, clear=True):
-        args, _ = _parse_argv(["--run", str(run), "--steps", "60000"])
+        args, _ = _parse_argv(["--resume-from", str(run), "--steps", "60000"])
         resolved = _resolve(args)
     assert args.config == checkpoint / "assets" / g2_config.CHECKPOINT_CONFIG
     assert resolved["policy"] == settings["policy"]
@@ -672,7 +683,7 @@ def test_logging_preserves_worker_failure_and_signal_handlers(tmp_path, interact
 def test_resume_rejects_already_completed_target(resume_experiment):
     args, _, _ = resume_experiment
     with pytest.raises(ValueError, match="must exceed checkpoint step"):
-        main([*args, "--num-train-steps", "1400"])
+        main([*args, "--steps", "1400"])
 
 
 def test_resume_preview_reads_checkpoint_but_not_dataset(resume_experiment):
@@ -681,5 +692,56 @@ def test_resume_preview_reads_checkpoint_but_not_dataset(resume_experiment):
         main([*args, "--dry-run"])
     data.assert_not_called()
     run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "legacy_args",
+    [
+        ["--run", "runs/demo"],
+        ["--resume"],
+        ["--no-resume"],
+        ["--num-train-steps", "1000"],
+        ["--learning-rate", "1e-5"],
+        ["--project-name", "proj"],
+        ["--params-path", "weights"],
+    ],
+)
+def test_removed_legacy_cli_flags_are_rejected(legacy_args):
+    with pytest.raises(SystemExit) as error:
+        _parse_argv(legacy_args)
+    assert error.value.code == 2
+
+
+def test_resume_from_rejects_config_and_init_from_conflicts(resume_experiment, tmp_path):
+    args, _, checkpoint = resume_experiment
+    cfg = tmp_path / "other.yaml"
+    cfg.write_text("training:\n  batch_size: 4\n")
+    with pytest.raises(ValueError, match="cannot be combined with --config"):
+        resolve([*args, "--config", str(cfg)])
+    with pytest.raises(ValueError, match="cannot be combined with --init-from"):
+        resolve([*args, "--init-from", str(checkpoint)])
+
+
+def test_init_from_resolves_run_dir_step_dir_params_dir_and_uri(resume_experiment):
+    _, _, checkpoint = resume_experiment
+    run_dir = checkpoint.parent.parent
+    expected = str((checkpoint / "params").resolve())
+    for raw in (str(run_dir), str(checkpoint), str(checkpoint / "params")):
+        settings = resolve(["--init-from", raw])
+        assert settings["model"]["params_path"] == expected
+        assert settings["checkpoints"]["resume"] is False
+    uri = "gs://openpi-assets/checkpoints/pi05_base/params"
+    assert resolve(["--init-from", uri])["model"]["params_path"] == uri
+
+
+def test_interrupt_prints_copyable_resume_from_command(resume_experiment, capsys):
+    _, _, checkpoint = resume_experiment
+    run_dir = checkpoint.parent.parent
+    with pytest.raises(SystemExit) as error:
+        _run_command(["-c", "raise SystemExit(130)"], on_interrupt_run_dir=run_dir)
+    assert error.value.code == 130
+    stderr = capsys.readouterr().err
+    assert "step 1400" in stderr
+    assert f"bash scripts/g2/train/train_pipeline.sh --resume-from {run_dir}" in stderr
 
 

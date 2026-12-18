@@ -113,28 +113,15 @@ experiment:
 
 版本号按同一实验根目录、同一模板和同一天已有名称的最大版本递增。
 `--dry-run` 仅预览，不创建或预留目录；并发启动同一模板时应通过 `--exp-name` 指定不同名称。
-生成后的完整名称会写入 checkpoint 快照和训练日志；续训直接用 `--run runs/<生成的目录名>` 或显式 `--exp-name`：
+生成后的完整名称会写入 checkpoint 快照和训练日志；续训直接用 `--resume-from runs/<生成的目录名>`：
 
 ```bash
-bash scripts/g2/train/train_pipeline.sh --config scripts/g2/configs/train/mixed2.yaml --dry-run
+bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/mixed2.yaml --dry-run
 # 续训示例：名称替换为实际生成的目录名
-bash scripts/g2/train/train_pipeline.sh --run runs/20261210_layer3_mixed_both_pi05_all_full_armbase_ase3_sse3_h2_bs64_20k_v01
+bash scripts/g2/train/train_pipeline.sh --resume-from runs/20261210_layer3_mixed_both_pi05_all_full_armbase_ase3_sse3_h2_bs64_20k_v01
 ```
 
 手写的固定名称保持原样。短跑仍使用独立的时间戳名称，CLI 的 `--exp-name` 可覆盖。
-
-### 按实验目录续训
-
-```bash
-bash scripts/g2/train/train_pipeline.sh --run runs/Chapai_layer3_right --steps 100000
-# 只预览，不启动训练
-bash scripts/g2/train/train_pipeline.sh --run runs/Chapai_layer3_right --steps 100000 --dry-run
-```
-
-`--run` 自动选择最新完整 checkpoint，并读取该 step 的 `assets/g2_train_config.yaml`，无需重新填写 YAML 或自动生成的名称。
-实验根目录的配置用于记录启动情况；续训以 checkpoint 内随训练状态保存的配置为准。
-步数是目标总步数，必须大于已保存步数。模型、policy、数据和优化器的续训校验仍生效。
-未保存过完整 checkpoint 的实验不能续训。
 
 ## 预览、短跑、正式训练
 
@@ -142,24 +129,46 @@ bash scripts/g2/train/train_pipeline.sh --run runs/Chapai_layer3_right --steps 1
 # 打印生效配置；不读数据集、不训练。续训时会读 checkpoint 元数据
 .venv/bin/python scripts/g2/train/train_pipeline.py --dry-run
 
-bash scripts/g2/train/train_smoke.sh
-bash scripts/g2/train/train_pipeline.sh
+bash scripts/g2/train/train_smoke.sh scripts/g2/configs/train/mixed2.yaml
+bash scripts/g2/train/train_pipeline.sh scripts/g2/configs/train/mixed2.yaml
 ```
 
-`train_pipeline.sh` 按 YAML 训练（全参微调在 YAML 设 `model.finetuning: all_full`）；`train_smoke.sh` 打开短跑；`compute_norm_stats.sh` 只算统计量。三个入口都接受 `--config PATH`。新实验默认不覆盖已有目录。
+`train_pipeline.sh` 按 YAML 训练（全参微调在 YAML 设 `model.finetuning: all_full`）；`train_smoke.sh` 打开短跑；`compute_norm_stats.sh` 只算统计量。三个入口都支持在脚本内直接赋值 `G2_TRAIN_CONFIG="..."`，也支持首个位置参数或 `--config PATH` 指定 YAML。新实验默认不覆盖已有目录。
 
 启用 W&B 在线记录时，入口在计算 norm stats、创建 checkpoint 目录和加载模型前，先用只读账号查询检查服务连接与登录，整个检查最多等待 20 秒，不创建测试 run。失败立即退出，提示检查当前终端（尤其 tmux）的代理变量和 W&B 登录；通过后才继续。`--dry-run`、`--norm-only`、关闭 W&B 或使用离线模式时跳过联网检查。
 
-## 续训
+## 续训与基于旧权重继续微调
 
-目标步数是总数，不是再加多少步。
+所有训练入口统一为 3 种模式：
+
+| 目的 | 命令 | 说明 |
+| --- | --- | --- |
+| 新建训练 | `bash scripts/g2/train/train_pipeline.sh <YAML>` | 使用默认预训练权重开新实验，自动算/复用统计量 |
+| 断点续训 / 训完加步数 | `bash scripts/g2/train/train_pipeline.sh --resume-from <run_dir> [--steps N]` | 同实验、同数据、同统计量，从最新完整 checkpoint 恢复优化器与步数继续训 |
+| 换数据集 / 改权重继续微调 | `bash scripts/g2/train/train_pipeline.sh <新YAML> --init-from <旧run或ckpt路径>` | 开新实验，加载旧模型参数初始化，重算新数据 `norm_stats.json` 并重置优化器与学习率调度 |
+
+### 断点续训 / 增加总步数（`--resume-from`）
 
 ```bash
-bash scripts/g2/train/train_pipeline.sh --resume --num-train-steps 60000 --dry-run
-bash scripts/g2/train/train_pipeline.sh --resume --num-train-steps 60000
+bash scripts/g2/train/train_pipeline.sh --resume-from runs/Chapai_layer3_right --steps 100000 --dry-run
+bash scripts/g2/train/train_pipeline.sh --resume-from runs/Chapai_layer3_right --steps 100000
 ```
 
-必须找到完整 checkpoint，不会偷偷改成从头训练。配置和统计量只读该 step 的 `assets/`，不读当前模板。可改总步数、worker、日志/保存间隔、GPU、FSDP。不可改模型、LoRA、policy、数据、batch、seed、学习率。`decay_steps: null` 时按保存时的周期恢复，拉长总步数不会自动拉长衰减。`--norm-only` 不能和 resume 一起用。
+- `--resume-from` 自动选择最新完整 checkpoint，并读取该 step 的 `assets/g2_train_config.yaml` 和统计量，无需填写 YAML；**不可与 `--config` 或 `--init-from` 混用**。
+- `--steps` 是目标总步数（不是再加多少步），必须大于已保存步数。
+- 必须找到完整 checkpoint，不会偷偷改成从头训练。可改总步数、worker、日志/保存间隔、GPU、FSDP；不可改模型、LoRA、policy、数据、batch、seed、学习率。`decay_steps: null` 时按保存时的周期恢复，拉长总步数不会自动拉长衰减。`--norm-only` 不能和续训一起用。
+
+### 换数据集或改权重继续微调（`--init-from`）
+
+断点续训（`--resume-from`）会严格校验数据集列表与权重，**不允许更换数据集或修改混合权重**。如果需要在已训好模型的基础上换数据集、增减数据源或调整混合权重继续微调，应开一个新实验，通过 `--init-from`（或在训练 YAML 中设置 `model.pretrained_path`）加载旧权重：
+
+```bash
+bash scripts/g2/train/train_pipeline.sh \
+  <新数据集或新权重的训练YAML> \
+  --init-from /hdd/zijianwang/openpi_runs/<旧实验名>
+```
+
+`--init-from` 支持直接传入 `<run_dir>`（自动选择最新完整 checkpoint 的 `params/`）、`<run_dir>/checkpoints/<步数>` 或具体 `params/` 目录（以及 `gs://...`）。该方式会加载旧模型的参数权重，并针对新数据集/新权重重新计算 `norm_stats.json`，同时从第 `0` 步重置优化器状态与学习率调度。
 
 ## 统计量
 
@@ -167,7 +176,7 @@ bash scripts/g2/train/train_pipeline.sh --resume --num-train-steps 60000
 
 G2 统计阶段不解码视频，只读取所需的低维列。每个 worker、每个数据源最多缓存两个 4096 行数据块，
 减少重叠动作窗口的重复读取；缓存不用于正式训练，也不写入 checkpoint。`scope: chunk` 的 SE(3) 编码
-批量处理整段轨迹并复用各臂的参考逆矩阵。默认仍遍历全部有效样本，保留混合比例、插值、历史和边界规则。
+批量处理整段轨迹并复用各臂的参考逆矩阵。多源加权混合时，统计阶段对每个有效 episode 只遍历 1 遍并按混合计划的重复次数加权累加统计量，与全量遍历虚拟副本数学等价，避免重复计算。默认遍历全部唯一有效样本，保留混合比例、插值、历史和边界规则。
 `training.num_workers` 同样控制统计阶段的 worker 数；`normalization.max_frames` 可限制统计样本窗口数，
 但会将全量统计改成抽样估计，不限制正式训练数据量。
 
@@ -200,14 +209,14 @@ finetuning:
 ## 单臂
 
 ```bash
-.venv/bin/python scripts/g2/train/train_pipeline.py --arm right --no-resume --exp-name right_arm_run
+.venv/bin/python scripts/g2/train/train_pipeline.py --arm right --exp-name right_arm_run
 ```
 
 换臂会换配置名，必须重算统计量；原始双臂数据不用重导。缺的腕部相机填黑图并 mask。部署的 `--policy.dir` 必须指向这次实验的 step，不要复用双臂路径。服务端用双臂实测 EE 把单臂预测补回 20 维；域控按握手的 `arm` 只采对应相机、只向该侧发令。
 
 ## 常见问题
 
-- `runs/<experiment.name>` 已存在且未开 overwrite：换 `experiment.name`，或通过 `--run` 续训。
+- `runs/<experiment.name>` 已存在且未开 overwrite：换 `experiment.name`，或通过 `--resume-from <run_dir>` 续训。
 - 改了 delta/method/坐标/历史：新建实验并重算统计量。
 - 自定义 YAML 在默认 `action.pose` 上只写 `delta: false`：会清掉继承的 method 和 reference。
 - 宽状态却没开 `discrete_state_input`：配置阶段直接失败。
@@ -235,7 +244,7 @@ finetuning:
 `logging.wandb.mode` 为 `auto` / `on` / `off`；`auto` 在 smoke 时关闭。
 YAML 只将 true/false 作为布尔值，接受 `1e-5` 等科学计数法，并拒绝重复 key。
 CLI `--steps`、`--batch-size`、`--num-workers`、`--log-interval`、`--save-interval`、
-`--learning-rate` 优先于 YAML；现有 CLI 参数名保持不变。
+`--peak-lr`、`--decay-lr`、`--init-from` 优先于 YAML；完整参数见 `--help`。
 `checkpoints.resume` 是布尔值，恢复当前实验的最新完整 checkpoint。
 `CUDA_VISIBLE_DEVICES` 和 `XLA_PYTHON_CLIENT_MEM_FRACTION` 优先于 YAML 的对应设置。
 可见设备数须能被 `runtime.fsdp_devices` 整除，全局 batch 须能被可见设备数整除。

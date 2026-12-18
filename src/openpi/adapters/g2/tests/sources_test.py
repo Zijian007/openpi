@@ -268,16 +268,99 @@ def test_norm_mixture_uses_all_samples_without_decoding_videos(tmp_path):
     )
     with patch("lerobot.common.datasets.lerobot_dataset.LeRobotDataset", Raw):
         loader, batches = module.create_torch_dataloader(data, 3, 7, config.model, 0)
-        arrays = [batch["state"] for batch in loader]
-        assert sum(len(value) for value in arrays) == 32
-        assert batches == 5
+        batches_list = list(loader)
+        arrays = [batch["state"] for batch in batches_list]
+        weights = np.concatenate([np.asarray(batch["sample_weight"]) for batch in batches_list])
+        assert sum(len(value) for value in arrays) == 16
+        assert int(weights.sum()) == 32
+        assert batches == 3
         module.compute_norm_stats(config)
         capped, batches = module.create_torch_dataloader(data, 3, 7, config.model, 0, max_frames=3)
+        capped_batches = list(capped)
         assert batches == 1
-        assert sum(len(batch["state"]) for batch in capped) == 3
+        assert sum(len(batch["state"]) for batch in capped_batches) == 3
+        assert all("sample_weight" not in batch for batch in capped_batches)
     result = json.loads((config.assets_dirs / data.asset_id / "norm_stats.json").read_text())
+    states = np.concatenate(arrays)
+    actions = np.concatenate([batch["actions"] for batch in batches_list])
+    expanded_states = np.repeat(states, weights.astype(int), axis=0)
+    expanded_actions = np.repeat(actions, weights.astype(int), axis=0)
     np.testing.assert_allclose(result["norm_stats"]["state"]["mean"][0], 56.5)
-    np.testing.assert_allclose(result["norm_stats"]["state"]["mean"], np.concatenate(arrays).mean(axis=0), atol=1e-5)
+    np.testing.assert_allclose(result["norm_stats"]["state"]["mean"], expanded_states.mean(axis=0), atol=1e-5)
+    np.testing.assert_allclose(result["norm_stats"]["state"]["std"], expanded_states.std(axis=0), atol=1e-5)
+    np.testing.assert_allclose(
+        result["norm_stats"]["actions"]["mean"], expanded_actions.reshape(-1, actions.shape[-1]).mean(axis=0), atol=1e-5
+    )
+    np.testing.assert_allclose(
+        result["norm_stats"]["actions"]["std"], expanded_actions.reshape(-1, actions.shape[-1]).std(axis=0), atol=1e-5
+    )
+
+
+def test_weighted_running_statistics_matches_repeated_updates():
+    from g2_policy_protocol.processing.statistics import RunningStatistics
+    from openpi.adapters.g2.data import WeightedRunningStatistics
+
+    rng = np.random.default_rng(42)
+    # 3D actions-like batches with varying integer weights including zero and large multiplicities.
+    batches = [
+        (rng.normal(loc=0.0, scale=1.0, size=(5, 4, 3)).astype(np.float32), np.array([1, 3, 0, 12, 2])),
+        (rng.normal(loc=2.5, scale=0.5, size=(4, 4, 3)).astype(np.float32), np.array([0, 0, 0, 0])),
+        (rng.normal(loc=-1.5, scale=2.0, size=(6, 4, 3)).astype(np.float32), np.array([181, 5, 1, 7, 0, 20])),
+    ]
+    weighted = WeightedRunningStatistics()
+    reference = RunningStatistics()
+    for values, weights in batches:
+        weighted.update(values, weights=weights)
+        repeated = [values[i : i + 1] for i, w in enumerate(weights) for _ in range(int(w))]
+        if repeated:
+            reference.update(np.concatenate(repeated, axis=0))
+
+    actual = weighted.get_statistics()
+    expected = reference.get_statistics()
+    for key in ("mean", "std"):
+        np.testing.assert_allclose(actual[key], expected[key], rtol=1e-5, atol=1e-5)
+    for key in ("q01", "q99"):
+        np.testing.assert_allclose(actual[key], expected[key], rtol=1e-3, atol=1e-3)
+
+
+def test_deduplicated_and_subsampled_norm_datasets_work_with_spawned_workers():
+    from datasets import Dataset
+    from g2_policy_protocol.contracts.policy import resolve_policy
+    from g2_policy_protocol.processing.mixture import MixtureIndex
+    from g2_policy_protocol.processing.temporal_dataset import TemporalDataset
+    from torch.utils.data import DataLoader
+
+    raw_a = RecordedDataset()
+    raw_a.hf_dataset = Dataset.from_list(raw_a.hf_dataset).with_format("torch")
+    raw_b = RecordedDataset()
+    for row in raw_b.hf_dataset:
+        row["state.pose"][[0, 10]] += 10
+    raw_b.hf_dataset = Dataset.from_list(raw_b.hf_dataset).with_format("torch")
+    policy = resolve_policy({"timing": {"sample_hz": 4}}, horizon=3)
+    part_a = TemporalDataset(raw_a, policy, ("head_color",), 3)
+    part_b = TemporalDataset(raw_b, policy, ("head_color",), 3)
+
+    # Single-source subsample still respects max_frames.
+    single_norm = G2Dataset([part_a], ("head_color",)).normalization_dataset()
+    single_sub = single_norm.subsample_for_normalization(3)
+    assert len(single_sub) == 3
+    assert "sample_weight" not in single_sub[0]
+
+    # Multi-source deduplicated + subsampled views pickle cleanly under spawn workers.
+    index = MixtureIndex([[4, 4], [4, 4]], weights=[3.0, 1.0], seed=0)
+    mixed_norm = G2Dataset([part_a, part_b], ("head_color",), index).normalization_dataset()
+    assert len(mixed_norm) == 16
+    loader = DataLoader(mixed_norm, batch_size=5, num_workers=2, multiprocessing_context="spawn", timeout=30)
+    batches = list(loader)
+    assert sum(len(b["sample_weight"]) for b in batches) == 16
+    assert int(sum(b["sample_weight"].sum().item() for b in batches)) == 32
+
+    mixed_sub = mixed_norm.subsample_for_normalization(5, seed=0)
+    assert len(mixed_sub) == 5
+    sub_loader = DataLoader(mixed_sub, batch_size=3, num_workers=2, multiprocessing_context="spawn", timeout=30)
+    sub_batches = list(sub_loader)
+    assert sum(len(b["g2.actions"]) for b in sub_batches) == 5
+    assert all("sample_weight" not in b for b in sub_batches)
 
 
 @pytest.mark.parametrize("kind", ["pose", "joint"])

@@ -31,7 +31,29 @@ g2_openpi_run_train() {
     echo "ERROR: missing ${G2_OPENPI_PROJECT_ROOT}/.venv — run bash scripts/g2/bootstrap.sh" >&2
     exit 1
   fi
-  # train_pipeline.sh sets its editable YAML path; explicit CLI arguments take precedence.
-  exec .venv/bin/python scripts/g2/train/train_pipeline.py \
-    --config "${G2_TRAIN_CONFIG:-scripts/g2/configs/train/default.yaml}" "$@"
+  local -a args=()
+  if [[ $# -gt 0 && "$1" != -* ]]; then
+    args=(--config "$1" "${@:2}")
+  else
+    args=("$@")
+  fi
+  local has_entry=0
+  local arg
+  for arg in ${args[@]+"${args[@]}"}; do
+    case "${arg}" in
+      --) break ;;
+      --config|--config=*|--resume-from|--resume-from=*|-h|--help)
+        has_entry=1
+        break
+        ;;
+    esac
+  done
+  local -a cmd=(.venv/bin/python scripts/g2/train/train_pipeline.py)
+  if [[ "${has_entry}" -eq 0 ]]; then
+    cmd+=(--config "${G2_TRAIN_CONFIG:-scripts/g2/configs/train/default.yaml}")
+  fi
+  if [[ -n "${G2_TRAIN_MODE_FLAG:-}" ]]; then
+    cmd+=("${G2_TRAIN_MODE_FLAG}")
+  fi
+  exec "${cmd[@]}" ${args[@]+"${args[@]}"}
 }

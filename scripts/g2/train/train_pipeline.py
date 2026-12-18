@@ -107,7 +107,9 @@ def _resolve_experiment_name(
     if not is_auto and "{" not in template and "}" not in template:
         return template
     if settings["checkpoints"]["resume"]:
-        raise ValueError("Resume requires an explicit experiment.name; pass the generated name with --exp-name")
+        raise ValueError(
+            "Resume requires an explicit experiment directory; use --resume-from <run_dir> (or pass --exp-name)"
+        )
     policy = settings["policy"]
     state_name = _space_name(policy, "state")
     action_name = _space_name(policy, "action")
@@ -174,54 +176,111 @@ def _resolve_experiment_name(
     return name
 
 
+def _resolve_init_params_path(raw: str) -> str:
+    """Resolve --init-from / model.pretrained_path from a run dir, checkpoint step dir, or params dir."""
+    if "://" in raw:
+        return raw
+    candidate = resolve_under_project(raw)
+    if (candidate / "checkpoints").is_dir():
+        from openpi.adapters.g2.resume import latest_checkpoint
+
+        return str(latest_checkpoint(candidate / "checkpoints") / "params")
+    if (candidate / "params").is_dir():
+        return str(candidate / "params")
+    return str(candidate)
+
+
 def _parse_argv(argv: list[str]):
     if "--" in argv:
         split_at = argv.index("--")
         argv, extra_args = argv[:split_at], tuple(argv[split_at + 1 :])
     else:
         extra_args = ()
-    parser = argparse.ArgumentParser(description=__doc__, argument_default=argparse.SUPPRESS)
-    parser.add_argument(
-        "--config", type=Path, default=g2_config.DEFAULT_CONFIG, help="YAML file; paths are relative to repo root"
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        argument_default=argparse.SUPPRESS,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--local-config", type=Path, help="machine-local environment YAML (default: configs/local.yaml)")
-    parser.add_argument("--no-local", action="store_true", help="ignore scripts/g2/configs/local.yaml")
-    parser.add_argument("--smoke", action=argparse.BooleanOptionalAction, help="short run; preserves all module modes")
-    parser.add_argument("--run", type=Path, help="resume a run using its saved configuration")
-    parser.add_argument("--arm", choices=("both", "left", "right"))
+
+    mode_group = parser.add_argument_group("training mode")
+    mode_group.add_argument(
+        "--config",
+        type=Path,
+        help="training YAML file (default: scripts/g2/configs/train/default.yaml; relative to repo root)",
+    )
+    mode_group.add_argument(
+        "--resume-from",
+        type=Path,
+        metavar="RUN_DIR",
+        help="resume an existing run from its latest complete checkpoint (uses saved config & norm stats)",
+    )
+    mode_group.add_argument(
+        "--init-from",
+        dest="params_path",
+        metavar="PATH",
+        help="start a new run initialized from weights (accepts <run_dir>, <ckpt_step_dir>, <params_dir>, or gs://...)",
+    )
+    mode_group.add_argument("--dry-run", action="store_true", help="print resolved config without reading data or training")
+    mode_group.add_argument("--norm-only", action="store_true", help="compute normalization stats only and exit")
+    mode_group.add_argument(
+        "--smoke",
+        action=argparse.BooleanOptionalAction,
+        help="20-step batch=1 smoke run; preserves module finetuning modes",
+    )
+
+    exp_group = parser.add_argument_group("experiment & paths")
+    exp_group.add_argument("--exp-name", help="override experiment.name (concrete name or template)")
+    exp_group.add_argument("--arm", choices=("both", "left", "right"), help="active arm selection")
+    exp_group.add_argument("--local-config", type=Path, help="machine-local environment YAML (default: configs/local.yaml)")
+    exp_group.add_argument("--no-local", action="store_true", help="ignore scripts/g2/configs/local.yaml")
+    exp_group.add_argument("--data-path", help="single-source dataset path override")
+    exp_group.add_argument("--data-root", help="dataset root directory override")
+    exp_group.add_argument("--checkpoint-base-dir", help="runs/checkpoints root directory override")
+    exp_group.add_argument("--assets-base-dir", help="shared norm stats cache directory override")
+    exp_group.add_argument(
+        "--overwrite",
+        action=argparse.BooleanOptionalAction,
+        help="overwrite an existing experiment directory (ignored when resuming)",
+    )
+
+    ft_group = parser.add_argument_group("finetuning")
     for module in ("vision", "language", "action-expert"):
-        parser.add_argument(f"--{module}-mode", choices=("frozen", "lora", "full"))
-    for flag in ("exp-name", "data-path", "data-root", "checkpoint-base-dir", "assets-base-dir", "params-path"):
-        parser.add_argument(f"--{flag}")
-    for flag in (
-        "batch-size",
-        "num-workers",
-        "num-train-steps",
-        "log-interval",
-        "save-interval",
-        "seed",
-        "fsdp-devices",
-        "action-horizon",
-        "max-frames",
-        "warmup-steps",
-        "decay-steps",
-    ):
-        parser.add_argument(f"--{flag}", type=int)
-    for flag in ("peak-lr", "decay-lr"):
-        parser.add_argument(f"--{flag}", type=float)
-    parser.add_argument("--steps", dest="num_train_steps", type=int)
-    parser.add_argument("--learning-rate", dest="peak_lr", type=float)
-    parser.add_argument("--keep-period", type=lambda value: None if value.lower() in ("none", "null") else int(value))
-    for flag in ("overwrite", "resume"):
-        parser.add_argument(f"--{flag}", action=argparse.BooleanOptionalAction)
-    parser.add_argument("--wandb", nargs="?", const="on", choices=("auto", "on", "off"))
-    parser.add_argument("--no-wandb", dest="wandb", action="store_const", const="off")
-    parser.add_argument("--wandb-project", "--project-name", dest="wandb_project")
-    parser.add_argument("--norm", choices=("auto", "force", "skip"))
-    parser.add_argument("--skip-norm", dest="norm", action="store_const", const="skip")
-    parser.add_argument("--force-norm", dest="norm", action="store_const", const="force")
-    parser.add_argument("--norm-only", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
+        ft_group.add_argument(
+            f"--{module}-mode",
+            choices=("frozen", "lora", "full"),
+            help=f"override {module.replace('-', '_')} training mode",
+        )
+
+    hp_group = parser.add_argument_group("hyperparameters")
+    hp_group.add_argument("--batch-size", type=int, help="global batch size")
+    hp_group.add_argument("--steps", dest="num_train_steps", type=int, help="target total training steps")
+    hp_group.add_argument("--peak-lr", type=float, help="cosine schedule peak learning rate")
+    hp_group.add_argument("--decay-lr", type=float, help="cosine schedule final learning rate")
+    hp_group.add_argument("--warmup-steps", type=int, help="linear warmup steps")
+    hp_group.add_argument("--decay-steps", type=int, help="cosine decay horizon steps")
+    hp_group.add_argument("--action-horizon", type=int, help="action chunk horizon H")
+    hp_group.add_argument("--seed", type=int, help="random seed")
+    hp_group.add_argument("--num-workers", type=int, help="DataLoader worker processes")
+    hp_group.add_argument("--fsdp-devices", type=int, help="number of FSDP devices per shard group")
+
+    ckpt_group = parser.add_argument_group("checkpoints & logging")
+    ckpt_group.add_argument("--save-interval", type=int, help="save checkpoint every N steps")
+    ckpt_group.add_argument(
+        "--keep-period",
+        type=lambda value: None if value.lower() in ("none", "null") else int(value),
+        help="permanently keep checkpoints divisible by N (or none/null)",
+    )
+    ckpt_group.add_argument("--log-interval", type=int, help="log training metrics every N steps")
+    ckpt_group.add_argument("--wandb", nargs="?", const="on", choices=("auto", "on", "off"), help="W&B logging mode")
+    ckpt_group.add_argument("--no-wandb", dest="wandb", action="store_const", const="off", help="shortcut for --wandb off")
+    ckpt_group.add_argument("--wandb-project", help="W&B project name")
+
+    norm_group = parser.add_argument_group("normalization")
+    norm_group.add_argument("--norm", choices=("auto", "force", "skip"), help="norm stats mode")
+    norm_group.add_argument("--force-norm", dest="norm", action="store_const", const="force", help="shortcut for --norm force")
+    norm_group.add_argument("--skip-norm", dest="norm", action="store_const", const="skip", help="shortcut for --norm skip")
+    norm_group.add_argument("--max-frames", type=int, help="subsample at most N frames when estimating norm stats")
+
     parser.add_argument("--stage", choices=("norm", "train"), help=argparse.SUPPRESS)
     parser.add_argument("--resolved-config", type=Path, help=argparse.SUPPRESS)
     return parser.parse_args(argv), extra_args
@@ -229,45 +288,53 @@ def _parse_argv(argv: list[str]):
 
 def _resolve_with_layers(args):
     overrides = vars(args).copy()
-    if "arm" not in overrides and "ARM" in os.environ:
-        overrides["arm"] = os.environ["ARM"]
     layers: dict[str, str | None] = {}
-    if hasattr(args, "run"):
+    if hasattr(args, "resume_from"):
         from openpi.adapters.g2.resume import latest_checkpoint
 
-        run = resolve_under_project(str(args.run))
-        if overrides.get("resume") is False:
-            raise ValueError("--run resumes an existing experiment; cannot combine with --no-resume")
+        if hasattr(args, "config"):
+            raise ValueError(
+                "--resume-from uses the checkpoint's saved config and cannot be combined with --config; "
+                "to train a new config from old weights, use --config <YAML> --init-from <run_or_ckpt>"
+            )
+        if hasattr(args, "params_path"):
+            raise ValueError(
+                "--resume-from cannot be combined with --init-from; "
+                "use --resume-from <run_dir> to continue the same run, "
+                "or --config <YAML> --init-from <run_or_ckpt> to start a new run from its weights"
+            )
+        run = resolve_under_project(str(args.resume_from))
         snapshot = latest_checkpoint(run / "checkpoints") / "assets" / g2_config.CHECKPOINT_CONFIG
         settings = g2_config.normalize_settings(g2_config.read_yaml(snapshot)["settings"])
         overrides.update(resume=True, exp_name=run.name, checkpoint_base_dir=str(run.parent))
         args.config = snapshot
         layers = {"checkpoint_snapshot": str(snapshot)}
     else:
+        config_path = getattr(args, "config", g2_config.DEFAULT_CONFIG)
+        args.config = config_path
         if getattr(args, "no_local", False) and hasattr(args, "local_config"):
             raise ValueError("Cannot combine --no-local with --local-config")
         if getattr(args, "no_local", False):
-            settings, layers = g2_config.load_settings_with_layers(args.config, local_config=None)
+            settings, layers = g2_config.load_settings_with_layers(config_path, local_config=None)
         elif hasattr(args, "local_config"):
             settings, layers = g2_config.load_settings_with_layers(
-                args.config, local_config=resolve_under_project(str(args.local_config))
+                config_path, local_config=resolve_under_project(str(args.local_config))
             )
         else:
-            settings, layers = g2_config.load_settings_with_layers(args.config)
+            settings, layers = g2_config.load_settings_with_layers(config_path)
     settings["runtime"]["mem_fraction"] = float(
         os.environ.get("XLA_PYTHON_CLIENT_MEM_FRACTION", settings["runtime"]["mem_fraction"])
     )
     settings = g2_config.resolve_settings(settings, overrides)
     if not settings["experiment"]["name"]:
         if settings["checkpoints"]["resume"]:
-            raise ValueError("Resume requires an explicit experiment.name; use --exp-name for a smoke experiment")
+            raise ValueError("Resume requires an explicit experiment directory; use --resume-from <run_dir>")
         prefix = "g2_vr_smoke" if settings["run"]["smoke"] else "g2_vr_pi05"
         stamp = dt.datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y%m%d_%H%M%S_%f")
         settings["experiment"]["name"] = f"{prefix}_{stamp}"
     for section, key in (("data", "root"), ("checkpoints", "base_dir"), ("checkpoints", "assets_dir")):
         settings[section][key] = str(resolve_under_project(settings[section][key]))
-    if "://" not in settings["model"]["params_path"]:
-        settings["model"]["params_path"] = str(resolve_under_project(settings["model"]["params_path"]))
+    settings["model"]["params_path"] = _resolve_init_params_path(settings["model"]["params_path"])
     settings["experiment"]["name"] = _resolve_experiment_name(settings, args.config, layers=layers)
     return settings, layers
 
@@ -349,7 +416,26 @@ def normalize_child_status(return_code: int) -> int:
     return return_code
 
 
-def _run_command(command: list[str], *, log_path: Path | None = None) -> None:
+def _print_interrupt_hint(run_dir: Path | None) -> None:
+    if run_dir is None:
+        print("\nChild process interrupted.", file=sys.stderr)
+        return
+    from openpi.adapters.g2.resume import latest_checkpoint
+
+    try:
+        checkpoint = latest_checkpoint(run_dir / "checkpoints")
+    except FileNotFoundError:
+        print("\nTraining interrupted before a complete checkpoint was saved.", file=sys.stderr)
+        return
+    print(
+        f"\nTraining interrupted (latest complete checkpoint: step {checkpoint.name}).\n"
+        f"Resume with:\n"
+        f"  bash scripts/g2/train/train_pipeline.sh --resume-from {run_dir}",
+        file=sys.stderr,
+    )
+
+
+def _run_command(command: list[str], *, log_path: Path | None = None, on_interrupt_run_dir: Path | None = None) -> None:
     # Ignore SIGINT/SIGTERM here so Ctrl+C reaches train.py, which saves the current
     # step. This process keeps waiting until that checkpoint write finishes.
     use_pty = log_path is not None and sys.stdout.isatty()
@@ -417,7 +503,7 @@ def _run_command(command: list[str], *, log_path: Path | None = None) -> None:
                 signal.signal(signum, handler)
     return_code = normalize_child_status(return_code)
     if return_code in (128 + signal.SIGINT, 128 + signal.SIGTERM):
-        print("\nChild process interrupted; check its logs for checkpoint completion.", file=sys.stderr)
+        _print_interrupt_hint(on_interrupt_run_dir)
         raise SystemExit(return_code)
     if return_code != 0:
         raise subprocess.CalledProcessError(return_code, [sys.executable, *command])
@@ -456,7 +542,9 @@ def main(argv: list[str] | None = None) -> None:
     resume_training = None
     if settings["checkpoints"]["resume"]:
         if norm_only:
-            raise ValueError("Resume cannot be combined with --norm-only; use --no-resume for a new stats computation")
+            raise ValueError(
+                "--resume-from cannot be combined with --norm-only; pass a training YAML with --config to compute new stats"
+            )
         from openpi.adapters.g2.resume import resolve_resume
 
         settings, extra_args, resume_checkpoint, resume_training = resolve_resume(settings, extra_args, ckpt_dir)
@@ -533,7 +621,9 @@ def main(argv: list[str] | None = None) -> None:
         and run_dir.exists()
         and not (settings["checkpoints"]["resume"] or settings["checkpoints"]["overwrite"])
     ):
-        raise FileExistsError(f"Experiment exists: {run_dir}; choose a new experiment.name or use --run {run_dir}")
+        raise FileExistsError(
+            f"Experiment exists: {run_dir}; choose a new experiment.name or use --resume-from {run_dir}"
+        )
     if skip_norm and not norm_only and not norm_path.is_file():
         raise FileNotFoundError(f"Cannot skip normalization: {norm_path} does not exist")
     snapshot_text = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
@@ -562,7 +652,11 @@ def main(argv: list[str] | None = None) -> None:
             print(f"[1/2] Reusing {norm_path}", flush=True)
         if not norm_only:
             print("[2/2] Training", flush=True)
-            _run_command([*worker, "--stage", "train"], log_path=run_dir / "train.log")
+            _run_command(
+                [*worker, "--stage", "train"],
+                log_path=run_dir / "train.log",
+                on_interrupt_run_dir=run_dir,
+            )
     print(f"Done: {norm_path if norm_only else ckpt_dir}")
 
 

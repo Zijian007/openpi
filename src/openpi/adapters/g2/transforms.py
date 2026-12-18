@@ -124,6 +124,8 @@ class G2Inputs(transforms.DataTransformFn):
         result["state"] = encoded_state if encoded_state.size > 0 else np.zeros((1,), dtype=np.float32)
         if "actions" in data:
             result["actions"] = self._codec.encode(data["actions"], data)
+        if "sample_weight" in data:
+            result["sample_weight"] = data["sample_weight"]
         return result
 
 

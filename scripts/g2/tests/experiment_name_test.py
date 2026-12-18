@@ -30,7 +30,7 @@ def experiment(tmp_path):
 
 def resolve(config, root, *flags):
     args, _ = _parse_argv([
-        "--config", str(config), "--checkpoint-base-dir", str(root), "--no-resume", *flags,
+        "--config", str(config), "--checkpoint-base-dir", str(root), *flags,
     ])
     return _resolve(args)
 
@@ -63,15 +63,17 @@ def test_template_versions_skip_existing_runs_and_preview_does_not_reserve(exper
     assert not (root / second["experiment"]["name"]).exists()
 
 
-def test_resume_requires_concrete_name_but_cli_override_is_supported(experiment):
+def test_resume_requires_concrete_name_but_cli_override_is_supported(experiment, tmp_path):
     config, root = experiment
+    resume_cfg = tmp_path / "ChaPai_resume.yaml"
+    resume_cfg.write_text("experiment:\n  name: auto\ncheckpoints:\n  resume: true\n")
     with pytest.raises(ValueError, match="Resume requires an explicit"):
-        resolve(config, root, "--resume")
+        resolve(resume_cfg, root)
     settings = resolve(config, root)
     name = settings["experiment"]["name"]
-    assert resolve(config, root, "--resume", "--exp-name", name)["experiment"]["name"] == name
+    assert resolve(resume_cfg, root, "--exp-name", name)["experiment"]["name"] == name
     old_name = "chapai_right_spose_abs_apose_dcomp_20261031_v04"
-    assert resolve(config, root, "--resume", "--exp-name", old_name)["experiment"]["name"] == old_name
+    assert resolve(resume_cfg, root, "--exp-name", old_name)["experiment"]["name"] == old_name
 
 
 @pytest.mark.parametrize("name", ["{unknown}", "{arm.__class__}", "{date:8}", "{arm!r}", "run_{", "run_}"])
