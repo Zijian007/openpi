@@ -79,9 +79,7 @@ def test_combined_history_uses_canonical_observations_and_survives_worker_serial
                 "pose": {"enabled": False},
                 "joint": {
                     "enabled": True,
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": "state", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "chunk"},
                 },
             },
             "timing": {"history_steps": 2},

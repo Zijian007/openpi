@@ -86,9 +86,7 @@ POLICY_DEFAULTS = policy_config.resolve_policy(
     {
         "action": {
             "pose": {
-                "delta": True,
-                "method": "component",
-                "reference": {"source": "state", "scope": "chunk"},
+                "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "chunk"},
             }
         }
     },

@@ -26,8 +26,9 @@ def test_default_tree_and_self_contained_snapshot():
     public = config.public_settings(resolved)
     assert "schema_version" not in public
     assert public["policy"].keys() == {"state", "action", "timing"}
+    assert public["policy"]["state"].keys() == {"joint", "pose", "gripper"}
+    assert public["policy"]["action"].keys() == {"joint", "pose"}
     for group in ("state", "action"):
-        assert public["policy"][group].keys() == {"joint", "pose"}
         assert public["policy"][group]["joint"]["enabled"] is False
         assert public["policy"][group]["pose"]["enabled"] is True
         assert "coordinates" in public["policy"][group]["pose"]
@@ -59,17 +60,18 @@ def test_old_layout_configs_are_rejected(tmp_path, version):
         {"state": {"joint": {"coordinates": {}}}},
         {"action": {"pose": {"enabled": False}, "joint": {"spatial": {"method": "component_difference"}}}},
         {"action": {"pose": {"enabled": False}, "joint": {"enabled": True, "quantity": "joint_position"}}},
+        {"action": {"pose": {"delta": True, "method": "se3"}}},
+        {"state": {"pose": {"position": True}}},
     ],
 )
 def test_removed_fields_aliases_and_inapplicable_branch_options_are_rejected(tmp_path, policy):
-    with pytest.raises(ValueError, match="Unknown|must be one of"):
+    with pytest.raises(ValueError, match="Unknown|must be one of|must be a YAML mapping"):
         resolve(tmp_path, policy)
 
 
 @pytest.mark.parametrize(
     "policy",
     [
-        {"state": {"joint": {"enabled": False}, "pose": {"enabled": False}}},
         {"action": {"joint": {"enabled": False}, "pose": {"enabled": False}}},
         {"action": {"joint": {"enabled": True}}},
     ],
@@ -80,12 +82,11 @@ def test_invalid_branch_counts_fail_before_dataset_access(tmp_path, policy):
 
 
 def test_absolute_override_clears_inherited_relative_options(tmp_path):
-    settings = resolve(tmp_path, {"action": {"pose": {"delta": False}}})
+    settings = resolve(tmp_path, {"action": {"pose": {"delta": {"enabled": False}}}})
     spec = config.public_settings(settings)["policy"]["action"]["pose"]
-    assert spec["delta"] is False
-    assert spec["reference"] == {"source": None, "scope": None}
-    with pytest.raises(ValueError, match="reference requires"):
-        resolve(tmp_path, {"action": {"pose": {"delta": False, "reference": {"source": "state"}}}})
+    assert spec["delta"] == {"enabled": False, "mode": None, "reference": None, "scope": None}
+    with pytest.raises(ValueError, match="reference/scope requires"):
+        resolve(tmp_path, {"action": {"pose": {"delta": {"enabled": False, "reference": "state"}}}})
 
 
 @pytest.mark.parametrize("arm", ["both", "left", "right"])
@@ -98,19 +99,19 @@ def test_combined_state_encodes_each_branch_independently(tmp_path, arm, pose_re
         {
             "state": {
                 "pose": {
-                    "delta": pose_relative,
-                    "method": "se3" if pose_relative else None,
-                    "reference": {"source": "state", "scope": "chunk"}
-                    if pose_relative
-                    else {"source": None, "scope": None},
+                    "delta": (
+                        {"enabled": True, "mode": "se3", "reference": "state", "scope": "chunk"}
+                        if pose_relative
+                        else {"enabled": False}
+                    ),
                 },
                 "joint": {
                     "enabled": True,
-                    "delta": joint_relative,
-                    "method": "component" if joint_relative else None,
-                    "reference": {"source": joint_source, "scope": "chunk"}
-                    if joint_relative
-                    else {"source": None, "scope": None},
+                    "delta": (
+                        {"enabled": True, "mode": "component", "reference": joint_source, "scope": "chunk"}
+                        if joint_relative
+                        else {"enabled": False}
+                    ),
                 },
             },
             "timing": {"history_steps": 2},
@@ -162,7 +163,7 @@ def test_combined_state_encodes_each_branch_independently(tmp_path, arm, pose_re
 )
 @pytest.mark.parametrize("source", ["action", "state"])
 def test_branch_quantity_and_source_select_lerobot_labels(tmp_path, kind, quantity, suffix, width, source):
-    spec = {"enabled": True, "quantity": quantity, "source": source, "delta": False}
+    spec = {"enabled": True, "quantity": quantity, "source": source, "delta": {"enabled": False}}
     settings = resolve(
         tmp_path,
         {
@@ -216,9 +217,7 @@ def test_joint_position_delta_preserves_grippers_and_round_trips(tmp_path, scope
                 "pose": {"enabled": False},
                 "joint": {
                     "enabled": True,
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": "state", "scope": scope},
+                    "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": scope},
                 },
             }
         },
@@ -243,10 +242,10 @@ def test_removed_joint_quantities_are_rejected(tmp_path, quantity, delta):
                     "joint": {
                         "enabled": True,
                         "quantity": quantity,
-                        "delta": delta,
-                        "method": "component" if delta else None,
-                        "reference": (
-                            {"source": "state", "scope": "chunk"} if delta else {"source": None, "scope": None}
+                        "delta": (
+                            {"enabled": True, "mode": "component", "reference": "state", "scope": "chunk"}
+                            if delta
+                            else {"enabled": False}
                         ),
                     },
                 }
@@ -266,13 +265,11 @@ def test_disabled_options_survive_preview_snapshot_and_activation(tmp_path):
         tmp_path,
         {
             "state": {
-                "joint": {"delta": True, "method": "component", "reference": {"source": "action", "scope": "chunk"}}
+                "joint": {"delta": {"enabled": True, "mode": "component", "reference": "action", "scope": "chunk"}}
             },
             "action": {
                 "joint": {
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": "state", "scope": "step"},
+                    "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "step"},
                     "source": "state",
                 }
             },
@@ -284,7 +281,7 @@ def test_disabled_options_survive_preview_snapshot_and_activation(tmp_path):
     for group in ("state", "action"):
         spec = public["policy"][group]["joint"]
         assert spec["enabled"] is False
-        assert spec["delta"] is True
+        assert spec["delta"]["enabled"] is True
     assert public["policy"]["action"]["joint"]["source"] == "state"
     assert config.describe_policy(configured)["action"]["joint"] == public["policy"]["action"]["joint"]
     built = config.build_train_config(configured)
@@ -296,8 +293,8 @@ def test_disabled_options_survive_preview_snapshot_and_activation(tmp_path):
         public["policy"][group]["joint"]["enabled"] = True
         public["policy"][group]["pose"]["enabled"] = False
     activated = config.resolve_settings(config.normalize_settings(public), {})
-    assert activated["policy"]["state"]["joint"]["reference"]["source"] == "action"
-    assert activated["policy"]["action"]["joint"]["reference"]["scope"] == "step"
+    assert activated["policy"]["state"]["joint"]["delta"]["reference"] == "action"
+    assert activated["policy"]["action"]["joint"]["delta"]["scope"] == "step"
     preview = config.describe_policy(activated)
     assert preview["state_dim"] == 8
     assert preview["label_column"] == "state.joint"
@@ -345,13 +342,15 @@ def test_disabled_coordinates_do_not_require_calibration_until_enabled(tmp_path)
 
 @pytest.mark.parametrize("method", [None, "component", "se3"])
 def test_v6_pose_combinations_build_and_restore_without_current_yaml(tmp_path, method, monkeypatch):
-    spec = {"delta": method is not None, "method": method}
-    if method is not None:
-        spec["reference"] = {"source": "state", "scope": "step"}
+    spec = (
+        {"delta": {"enabled": True, "mode": method, "reference": "state", "scope": "step"}}
+        if method is not None
+        else {"delta": {"enabled": False}}
+    )
     settings = resolve(tmp_path, {"action": {"pose": spec}})
     public = config.public_settings(settings)
-    assert public["policy"]["action"]["pose"]["delta"] is (method is not None)
-    assert public["policy"]["action"]["pose"]["method"] == method
+    assert public["policy"]["action"]["pose"]["delta"]["enabled"] is (method is not None)
+    assert public["policy"]["action"]["pose"]["delta"]["mode"] == method
     assert public["policy"]["action"]["pose"]["coordinates"]["ee_frame"] == "flange"
     monkeypatch.setattr(config, "load_settings", lambda *a, **kw: pytest.fail("snapshot must be self contained"))
     built = config.build_train_config(config.normalize_settings(public))

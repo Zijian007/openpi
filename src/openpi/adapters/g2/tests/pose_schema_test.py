@@ -56,19 +56,17 @@ def test_independent_coordinates_match_manual_geometry_and_decode_canonical_targ
             "state": {
                 "pose": {
                     "coordinates": state_pose,
-                    "delta": state_relative,
-                    "method": "se3" if state_relative else None,
-                    "reference": {"source": "state", "scope": "chunk"}
-                    if state_relative
-                    else {"source": None, "scope": None},
+                    "delta": (
+                        {"enabled": True, "mode": "se3", "reference": "state", "scope": "chunk"}
+                        if state_relative
+                        else {"enabled": False}
+                    ),
                 },
             },
             "action": {
                 "pose": {
                     "coordinates": action_pose,
-                    "delta": True,
-                    "method": method,
-                    "reference": {"source": "state", "scope": scope},
+                    "delta": {"enabled": True, "mode": method, "reference": "state", "scope": scope},
                 }
             },
             "timing": {"history_steps": 2},

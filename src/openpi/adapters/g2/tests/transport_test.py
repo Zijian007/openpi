@@ -142,9 +142,7 @@ def test_arm_base_server_uses_each_requests_frame_for_state_and_action(encoding)
             "action": {
                 "pose": {
                     "coordinates": {"parent_frame": "arm_base_link"},
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": "state", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": "state", "scope": "chunk"},
                 }
             },
             "timing": {"history_steps": 2},

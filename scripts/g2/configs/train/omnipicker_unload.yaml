@@ -1,5 +1,4 @@
-# Layer3 35 源双臂全参微调（两帧历史 + 双腕相机 + 双 SE3 增量 + 动作学习实测 state）。
-# 与 lerobot-finetune/scripts/g2/configs/train/pi05/mixed2.yaml 配对。
+# Layer3 75 源双臂全参微调（两帧历史 + 头部与双腕三相机 + 双 SE3 增量 + 动作学习 action）。
 
 experiment:
   name: auto

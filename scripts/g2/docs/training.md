@@ -218,7 +218,7 @@ finetuning:
 
 - `runs/<experiment.name>` 已存在且未开 overwrite：换 `experiment.name`，或通过 `--resume-from <run_dir>` 续训。
 - 改了 delta/method/坐标/历史：新建实验并重算统计量。
-- 自定义 YAML 在默认 `action.pose` 上只写 `delta: false`：会清掉继承的 method 和 reference。
+- 自定义 YAML 在默认 `action.pose` 上只写 `delta: {enabled: false}`：会清掉继承的 `mode`、`reference` 和 `scope`。
 - 宽状态却没开 `discrete_state_input`：配置阶段直接失败。
 
 

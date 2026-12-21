@@ -407,7 +407,7 @@ def test_worker_snapshot_uses_public_tree_for_both_stages(tmp_path):
         path = Path(command[command.index("--resolved-config") + 1])
         payload = g2_config.read_yaml(path)
         assert "schema_version" not in payload["settings"]
-        assert payload["settings"]["policy"]["state"].keys() == {"joint", "pose"}
+        assert payload["settings"]["policy"]["state"].keys() == {"joint", "pose", "gripper"}
         assert payload["settings"]["policy"]["action"].keys() == {"joint", "pose"}
         captured.append(g2_config.normalize_settings(payload["settings"]))
 
@@ -418,7 +418,7 @@ def test_worker_snapshot_uses_public_tree_for_both_stages(tmp_path):
 
 
 @pytest.mark.parametrize("override", [
-    {"action": {"pose": {"reference": {"scope": "step"}}}},
+    {"action": {"pose": {"delta": {"scope": "step"}}}},
     {"action": {"pose": {"coordinates": {"parent_frame": "arm_base_link"}}}},
 ])
 def test_resume_rejects_changed_branch_semantics_before_launching_worker(tmp_path, override):

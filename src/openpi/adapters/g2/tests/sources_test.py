@@ -380,24 +380,18 @@ def test_norm_column_cache_preserves_resampling_boundaries_and_owned_arrays(kind
             "state": {
                 "pose": {
                     "coordinates": {"parent_frame": "arm_base_link"},
-                    "delta": True,
-                    "method": "se3",
-                    "reference": {"source": "state", "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "se3", "reference": "state", "scope": "chunk"},
                 },
                 "joint": {
                     "enabled": True,
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": reference, "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": reference, "scope": "chunk"},
                 },
             },
             "action": {
                 "pose": {"enabled": kind == "pose"},
                 "joint": {
                     "enabled": kind == "joint",
-                    "delta": True,
-                    "method": "component",
-                    "reference": {"source": reference, "scope": "chunk"},
+                    "delta": {"enabled": True, "mode": "component", "reference": reference, "scope": "chunk"},
                 },
             },
             "timing": {"sample_hz": 8, "history_steps": 2},

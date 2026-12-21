@@ -222,52 +222,6 @@ def _action_branch_defaults(kind):
     }
 
 
-def _normalize_legacy_branch_override(branch):
-    if not isinstance(branch, dict):
-        return branch
-    out = copy.deepcopy(branch)
-    if (
-        ("delta" in out and not isinstance(out["delta"], dict))
-        or "method" in out
-        or "reference" in out
-    ):
-        delta_val = out.pop("delta", False)
-        method_val = out.pop("method", None)
-        ref_val = out.pop("reference", None)
-        ref_source = ref_val.get("source") if isinstance(ref_val, dict) else None
-        ref_scope = ref_val.get("scope") if isinstance(ref_val, dict) else None
-        out["delta"] = {
-            "enabled": delta_val,
-            "mode": method_val,
-            "reference": ref_source,
-            "scope": ref_scope,
-        }
-    return out
-
-
-def _normalize_legacy_policy_override(override):
-    result = copy.deepcopy(override)
-    if isinstance(result.get("state"), dict):
-        state = result["state"]
-        if isinstance(state.get("pose"), dict):
-            pose = _normalize_legacy_branch_override(state["pose"])
-            if "position" in pose or "rotation" in pose:
-                comps = {}
-                if "position" in pose:
-                    comps["position"] = pose.pop("position")
-                if "rotation" in pose:
-                    comps["rotation"] = pose.pop("rotation")
-                pose["components"] = comps
-            state["pose"] = pose
-        if isinstance(state.get("joint"), dict):
-            state["joint"] = _normalize_legacy_branch_override(state["joint"])
-    if isinstance(result.get("action"), dict):
-        for kind in ("pose", "joint"):
-            if isinstance(result["action"].get(kind), dict):
-                result["action"][kind] = _normalize_legacy_branch_override(result["action"][kind])
-    return result
-
-
 def base_policy_dict():
     """Complete canonical policy skeleton with all branches disabled by default."""
     return {
@@ -281,8 +235,6 @@ def merge_policy(base, override, path="policy"):
     """Merge partial policy leaves while clearing mode/reference/scope when delta.enabled is turned off."""
     if not isinstance(override, dict):
         raise ValueError(f"{path} must be a YAML mapping")
-    if path == "policy":
-        override = _normalize_legacy_policy_override(override)
     for key, value in override.items():
         name = f"{path}.{key}"
         if key not in base:
